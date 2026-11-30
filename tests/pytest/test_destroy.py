@@ -828,6 +828,32 @@ async def test_module_bookmark_callback_runs_once_after_replacement(hook: str):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_bookmark_callback_after_destroy_adds_no_root_hook(hook: str):
+    """A callback registered on a destroyed module adds nothing to the root."""
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    root_callbacks = getattr(root.bookmark, f"_{hook}_callbacks")
+    initial = root_callbacks.count()
+
+    def callback(value: object) -> None:
+        pass
+
+    await module.destroy()
+    cancel = getattr(module.bookmark, hook)(callback)
+    assert root_callbacks.count() == initial
+    cancel()
+    assert root_callbacks.count() == initial
+
+    # A module re-created with the same id gets a new scope and works as usual.
+    recreated = root.make_scope("mod")
+    getattr(recreated.bookmark, hook)(callback)
+    assert root_callbacks.count() == initial + 1
+
+
+@pytest.mark.asyncio
 async def test_destroy_cleans_up_bookmark_proxy_registrations():
     """destroy() removes BookmarkProxy's _on_get_exclude entry from root session."""
     root = _make_real_app_session()

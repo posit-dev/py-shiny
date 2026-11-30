@@ -648,6 +648,12 @@ class BookmarkProxy(Bookmark):
         cancel the root registration.
         """
 
+        self._destroyed = False
+        """
+        Whether the module has been destroyed. A destroyed module adds no root hooks,
+        since nothing would remove them.
+        """
+
         # Be sure root bookmark has access to proxy's excluded values
         def exclude_cb() -> list[str]:
             return [str(self._ns(name)) for name in self.exclude]
@@ -655,6 +661,7 @@ class BookmarkProxy(Bookmark):
         self._root_bookmark._on_get_exclude.append(exclude_cb)
 
         def on_destroy() -> None:
+            self._destroyed = True
             self._root_bookmark._on_get_exclude.remove(exclude_cb)
             for cancel_root_hook in self._root_hooks.values():
                 cancel_root_hook()
@@ -669,7 +676,7 @@ class BookmarkProxy(Bookmark):
         scoped_callback: Callable[..., Awaitable[None]],
         callback: Callable[..., None] | Callable[..., Awaitable[None]],
     ) -> CancelCallback:
-        if callbacks not in self._root_hooks:
+        if not self._destroyed and callbacks not in self._root_hooks:
             self._root_hooks[callbacks] = register_on_root(scoped_callback)
 
         cancel_registration = callbacks.register(wrap_async(callback))
