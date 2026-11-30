@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
 
+* Fixed a browser error in the `js-react` package template when its output receives an empty value. (Thanks, @archit15singh!) (#2618)
+
 * When a client message's `method` is not a string, the session now prints `Message 'method' must be a string.` and closes, instead of printing an unrelated `TypeError` traceback. A client message that is not a JSON object (such as `1`) now prints `Message does not contain 'method'.` and closes the session the same way (#2607).
 
 * `ui.input_text_area()` now puts an inline `width:100%` style on the `<textarea>` when `width=` is given, instead of when it is not. The default rendered width is unchanged, since Bootstrap's `.form-control` rule already makes the field fill its container. What changes is which CSS wins: without `width=`, your own width rule for the textarea now takes effect; with `width=`, the inline style overrides it. `playwright.controller.InputTextArea.expect_width()` now checks for the inline style in the new case, so tests that call `expect_width(None)` on a textarea without `width=` need updating. The `cols` documentation now says that `.form-control` overrides it. (Thanks, @Rodrigo-Palma!) (#2507)
