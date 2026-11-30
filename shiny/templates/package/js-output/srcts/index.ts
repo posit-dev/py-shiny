@@ -26,10 +26,11 @@ export class CustomComponentEl extends LitElement {
    * The number of times the button has been clicked.
    */
   @property({ type: Number })
-  count = 0;
+  count: number | null = 0;
 
-  onNewValue(payload: Payload) {
-    this.count = payload.value;
+  // `payload` is `null` when the render function returns `None`; show no value.
+  onNewValue(payload: Payload | null) {
+    this.count = payload ? payload.value : null;
   }
 
   override render() {
