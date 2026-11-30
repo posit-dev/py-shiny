@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
-* Fixed duplicate bookmark notifications after a module cancels and replaces a callback.
+* Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
 
 * Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
 
