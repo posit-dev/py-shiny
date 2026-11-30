@@ -267,7 +267,16 @@ def expect_locator_values_in_list(
     if alt_verify:
         # Accordion has issues where the single locator assertion waits forever within playwright.
         # Perform multiple assertions until playwright fixes bug.
-        perform_multiple_assertions()
+        try:
+            perform_multiple_assertions()
+        except AssertionError:
+            assert_values_not_out_of_order(
+                loc_items=loc_container_orig.locator(loc_item),
+                arr_name=arr_name,
+                arr=arr,
+                key=key,
+            )
+            raise
         return
 
     # Find all items in set

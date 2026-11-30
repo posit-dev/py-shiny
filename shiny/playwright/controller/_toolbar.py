@@ -10,6 +10,7 @@ from ..expect._internal import (
     expect_attribute_to_have_value as _expect_attribute_to_have_value,
 )
 from ._base import InputActionBase, UiBase
+from ._expect import expect_locator_values_in_list
 
 
 class ToolbarInputButton(InputActionBase):
@@ -354,12 +355,14 @@ class ToolbarInputSelect(UiBase):
             playwright_expect(self.loc_choices).to_have_count(0, timeout=timeout)
             return
 
-        # Get all option values and compare
-        playwright_expect(self.loc_choices).to_have_count(len(choices), timeout=timeout)
-        for i, expected_value in enumerate(choices):
-            playwright_expect(self.loc_choices.nth(i)).to_have_attribute(
-                "value", expected_value, timeout=timeout
-            )
+        expect_locator_values_in_list(
+            page=self.page,
+            loc_container=self.loc_select,
+            el_type="option",
+            arr_name="choices",
+            arr=choices,
+            timeout=timeout,
+        )
 
     def expect_selected(
         self,
@@ -399,13 +402,12 @@ class ToolbarInputSelect(UiBase):
             playwright_expect(self.loc_choice_groups).to_have_count(0, timeout=timeout)
             return
 
-        # Verify count first
-        playwright_expect(self.loc_choice_groups).to_have_count(
-            len(labels), timeout=timeout
+        expect_locator_values_in_list(
+            page=self.page,
+            loc_container=self.loc_select,
+            el_type="optgroup",
+            arr_name="labels",
+            arr=labels,
+            timeout=timeout,
+            key="label",
         )
-
-        # Then verify each optgroup's label attribute
-        for i, expected_label in enumerate(labels):
-            playwright_expect(self.loc_choice_groups.nth(i)).to_have_attribute(
-                "label", expected_label, timeout=timeout
-            )
