@@ -16,9 +16,9 @@ load_dotenv()
 
 models = {
     "claude": [
-        "claude-3-7-sonnet-latest",
-        "claude-3-opus-latest",
-        "claude-3-haiku-20240307",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-haiku-4-5",
     ],
     "openai": ["gpt-4o-mini", "gpt-4o"],
     "google": ["gemini-2.0-flash"],
