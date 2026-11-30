@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
+* `shiny add test` and the Anthropic and playground chat templates now use current Claude models (`claude-sonnet-4-6`, `claude-haiku-4-5`, `claude-opus-4-6`) instead of retired ones. The `haiku3.5` alias of `shiny add test --model` is renamed to `haiku` (#2626).
+
 * Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
 
 * Lowered the minimum `orjson` version from 3.10.7 to 3.10.2. Shiny uses only `orjson.dumps()`, `orjson.loads()`, and `OPT_SORT_KEYS`, which all predate 3.10, and 3.10.2 fixes a crash serializing `str` that 3.10.1 introduced. The lower floor lets Shiny install alongside packages or environments that ship an older `orjson`, such as Pyodide 0.27 (#2594).
