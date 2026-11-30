@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
 
-* Fixed a browser error when the React component template receives an empty output. (#2239)
+* Fixed a browser error in the `js-react` package template when its output receives an empty value. (Thanks, @archit15singh!) (#2618)
 
 * When a client message's `method` is not a string, the session now prints `Message 'method' must be a string.` and closes, instead of printing an unrelated `TypeError` traceback. A client message that is not a JSON object (such as `1`) now prints `Message does not contain 'method'.` and closes the session the same way (#2607).
 
