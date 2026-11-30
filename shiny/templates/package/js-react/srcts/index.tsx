@@ -45,7 +45,7 @@ makeReactOutput<{ value: string } | null>({
   name: "custom-component-output",
   selector: "custom-component-output",
   renderComp: (data) => {
-    if (data === null) return null;
+    if (!data) return null;
     return (
       <div
         style={{
