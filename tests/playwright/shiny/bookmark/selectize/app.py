@@ -1,16 +1,29 @@
 from starlette.requests import Request
 
-from shiny import App, Inputs, Outputs, Session, render, ui
+from shiny import App, Inputs, Outputs, Session, module, render, ui
+
+CHOICES = ["Day", "Week", "Month"]
+
+
+@module.ui
+def mod_ui():
+    return ui.input_selectize("res", "Module", choices=CHOICES, multiple=True)
 
 
 def app_ui(request: Request):
     return ui.page_fluid(
+        ui.input_selectize("single", "Single", choices=CHOICES, selected="Month"),
+        ui.input_selectize("multiple", "Multiple", choices=CHOICES, multiple=True),
         ui.input_selectize(
-            "single", "Single", choices=["Day", "Week", "Month"], selected="Month"
+            "grouped",
+            "Grouped",
+            choices={
+                "Short": {"Day": "Daily", "Week": "Weekly"},
+                "Long": {"Month": "Monthly"},
+            },
+            selected="Month",
         ),
-        ui.input_selectize(
-            "multiple", "Multiple", choices=["Day", "Week", "Month"], multiple=True
-        ),
+        mod_ui("mod"),
         ui.output_code("single_value"),
         ui.output_code("multiple_value"),
     )
