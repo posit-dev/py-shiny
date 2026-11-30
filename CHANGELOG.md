@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `playwright.controller.NavPanel.click()` now expands a navbar that has collapsed behind its toggler button before clicking the tab, as it already opened a closed dropdown. `ui.page_navbar()` and `ui.navset_bar()` collapse their tabs below 768px wide, so clicking a tab in a narrow window or iframe used to fail (#2597).
 
+* `playwright.controller.InputCheckboxGroup.expect_selected()` (and other similar `expect_*()` methods) requires its values to be listed in the order they appear on the page, such as choices order. When the right values are given in the wrong order, the error message now says so and shows the expected and found values (#2632).
+
 * `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
 
 * Fixed a browser error in the `js-react` package template when its output receives an empty value. (Thanks, @archit15singh!) (#2618)

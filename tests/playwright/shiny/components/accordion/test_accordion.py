@@ -45,6 +45,13 @@ def test_accordion(page: Page, local_app: ShinyAppProc) -> None:
     alternate_button.click()
     acc.expect_open(["Section B", "Section D"])
     output_txt_verbatim.expect_value("input.acc(): ('Section B', 'Section D')")
+    # Values must be listed in page order; the error says so
+    with pytest.raises(AssertionError, match="in a different order"):
+        acc.expect_open(["Section D", "Section B"], timeout=500)
+    with pytest.raises(AssertionError, match="in a different order"):
+        acc.expect_panels(
+            ["Section D", "Section C", "Section B", "Section A"], timeout=500
+        )
 
     alternate_button.click()
     acc.expect_open(["Section A", "Section C"])
