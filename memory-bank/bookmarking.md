@@ -183,7 +183,10 @@ wait:
   proxy destroy.
 - Every `SessionProxy` (nested included) gets a `BookmarkProxy` registered
   directly on the root `AppSession`'s `BookmarkApp`, with the full namespace.
-- Proxy hooks lazily register one forwarding callback on the root.
+- Proxy hooks lazily register one `_scoped_on_*` method on the root per hook, and
+  store its cancel function in `_root_hooks`, keyed by the module's
+  `AsyncCallbacks` for that hook (`_root_hook_register()`). Cancelling the
+  module's last callback for that hook or destroying the module removes it.
   `_scoped_on_bookmark` gives module callbacks unprefixed `values` (copied back
   with the namespace) and a `dir` subfolder `root.dir / ns`. Restore callbacks
   get `RestoreState._state_within_namespace(prefix)` with unprefixed

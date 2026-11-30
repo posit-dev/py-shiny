@@ -13,6 +13,7 @@ from shiny import _utils, ui
 from shiny._app import App
 from shiny._connection import MockConnection
 from shiny._namespaces import ResolvedId
+from shiny.bookmark import BookmarkState, RestoreState
 from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import (
     Value,
@@ -761,6 +762,69 @@ async def test_destroy_cleans_up_child_namespace_registrations():
     assert "mod1-child-route" not in root._dynamic_routes
     assert "mod1-dl" not in root._downloads
     assert "mod1-child-dl" not in root._downloads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_bookmark_callbacks_detach(hook: str):
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    register = getattr(module.bookmark, hook)
+    root_callbacks = getattr(root.bookmark, f"_{hook}_callbacks")
+    initial = root_callbacks.count()
+
+    def callback(value: object) -> None:
+        pass
+
+    first = register(callback)
+    second = register(callback)
+    assert root_callbacks.count() == initial + 1
+    first()
+    assert root_callbacks.count() == initial + 1
+    second()
+    assert root_callbacks.count() == initial
+    replacement = register(callback)
+    first()
+    assert root_callbacks.count() == initial + 1
+    await module.destroy()
+    assert root_callbacks.count() == initial
+    replacement()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_bookmark_callback_runs_once_after_replacement(hook: str):
+    """A module callback registered after cancelling the last one runs once."""
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    register = getattr(module.bookmark, hook)
+    root_callbacks = getattr(root.bookmark, f"_{hook}_callbacks")
+
+    calls: list[str] = []
+
+    def first(value: object) -> None:
+        calls.append("first")
+
+    def replacement(value: object) -> None:
+        calls.append("replacement")
+
+    cancel_first = register(first)
+    cancel_first()
+    register(replacement)
+
+    if hook == "on_bookmark":
+        value = BookmarkState(input=root.input, exclude=[], on_save=None)
+    elif hook == "on_bookmarked":
+        value = "https://example.com/?_state_id_=abc"
+    else:
+        value = RestoreState(input={}, values={}, dir=None)
+    await root_callbacks.invoke(value)
+
+    assert calls == ["replacement"]
 
 
 @pytest.mark.asyncio
