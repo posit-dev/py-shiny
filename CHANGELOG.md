@@ -7,15 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+* Python 3.10 is no longer supported. The minimum supported Python version is now 3.11 (#2519).
+
+* `reactive.poll()` and `reactive.file_reader()` no longer call `poll_func` when the decorator is applied; the first value comes from the first poll, in the first reactive flush. Until then, reading the decorated function raises a silent exception. Reading it from inside an output, calc, or effect works as before: the reader waits for the first poll and runs again once it lands. Code that reads it outside the reactive runtime, for example in `reactive.isolate()` while the server function runs, now raises instead of getting the value; move that read into a calc or effect. For `reactive.file_reader()`, a missing file no longer raises when the decorator is applied; the error is raised when the value is read (#2576).
+
 ### Lifecycle changes
 
 * The first argument of `reactive.invalidate_later()` is renamed from `delay` to `delay_secs`, to make clear that it is in seconds, not milliseconds. Passing `delay=` still works but emits a `ShinyDeprecationWarning`. Calls that pass the delay by position are unaffected (#2604).
 
 ### New features
 
+* Python 3.15 is now supported and tested in CI (#2519).
+
 * Added `reactive.debounce()` and `reactive.throttle()`, decorators that slow down how often a reactive function invalidates its readers. They go below `@reactive.calc`; effects and outputs read the debounced calc instead (an effect reacts to it with `@reactive.event()`). To limit an existing calc or input, call them directly, as in `reactive.debounce(input.text, 0.5)`, which returns a calc. `debounce` waits until the changes stop for a set time; `throttle` lets a change through at most once per time window. Use them when a value changes often (typing, slider drags, plot hover) and the work that reads it is slow. Under OpenTelemetry, the calc above them records its span as `reactive.calc debounce <name>` or `reactive.calc throttle <name>`; the reactives behind them record none. (#564)
 
 ### Bug fixes and minor improvements
+
+* Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
+
+* Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
 
 * Restoring a bookmark containing `ui.input_selectize()` now preserves the available choices and restores only the selection. Previously, single selections and empty multi-selections saved as `null` caused an error, while multi-selections replaced the available choices with the saved values (#2609).
 
@@ -25,7 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
 
+* Fixed a browser error in the `js-react` package template when its output receives an empty value. (Thanks, @archit15singh!) (#2618)
+
 * When a client message's `method` is not a string, the session now prints `Message 'method' must be a string.` and closes, instead of printing an unrelated `TypeError` traceback. A client message that is not a JSON object (such as `1`) now prints `Message does not contain 'method'.` and closes the session the same way (#2607).
+
+* `ui.input_text_area()` now puts an inline `width:100%` style on the `<textarea>` when `width=` is given, instead of when it is not. The default rendered width is unchanged, since Bootstrap's `.form-control` rule already makes the field fill its container. What changes is which CSS wins: without `width=`, your own width rule for the textarea now takes effect; with `width=`, the inline style overrides it. `playwright.controller.InputTextArea.expect_width()` now checks for the inline style in the new case, so tests that call `expect_width(None)` on a textarea without `width=` need updating. The `cols` documentation now says that `.form-control` overrides it. (Thanks, @Rodrigo-Palma!) (#2507)
+
+* `reactive.poll()` now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
 
 ## [1.9.0] - 2026-10-29
 

@@ -641,19 +641,49 @@ class BookmarkProxy(Bookmark):
         self._proxy_session = session_proxy
         self._root_session = session_proxy._root_session
 
+        self._root_hooks: dict[AsyncCallbacks, CancelCallback] = {}
+        """
+        One callback per hook, registered on the root session while this module has
+        callbacks for that hook. Keyed by the module's callbacks for that hook; values
+        cancel the root registration.
+        """
+
         # Be sure root bookmark has access to proxy's excluded values
         def exclude_cb() -> list[str]:
             return [str(self._ns(name)) for name in self.exclude]
 
         self._root_bookmark._on_get_exclude.append(exclude_cb)
-        session_proxy.on_destroy(
-            lambda: self._root_bookmark._on_get_exclude.remove(exclude_cb)
-        )
 
-        # Note: This proxy bookmark class will not register a handler (`on_bookmark`,
-        # `on_bookmarked`, `on_restore`, `on_restored`) until one is requested either by
-        # the app author or a sub-proxy bookmark class
-        # These function are utilized
+        def on_destroy() -> None:
+            self._root_bookmark._on_get_exclude.remove(exclude_cb)
+            for cancel_root_hook in self._root_hooks.values():
+                cancel_root_hook()
+            self._root_hooks.clear()
+
+        session_proxy.on_destroy(on_destroy)
+
+    def _root_hook_register(
+        self,
+        callbacks: AsyncCallbacks,
+        register_on_root: Callable[[Callable[..., Awaitable[None]]], CancelCallback],
+        scoped_callback: Callable[..., Awaitable[None]],
+        callback: Callable[..., None] | Callable[..., Awaitable[None]],
+    ) -> CancelCallback:
+        if callbacks not in self._root_hooks:
+            self._root_hooks[callbacks] = register_on_root(scoped_callback)
+
+        cancel_registration = callbacks.register(wrap_async(callback))
+
+        def cancel_wrapper() -> None:
+            cancel_registration()
+
+            # When the module has no callbacks left for this hook, remove from root
+            if callbacks.count() == 0:
+                cancel_root_hook = self._root_hooks.pop(callbacks, None)
+                if cancel_root_hook is not None:
+                    cancel_root_hook()
+
+        return cancel_wrapper
 
     # The goal of this method is to save the scope's values. All namespaced inputs
     # will already exist within the `root_state`.
@@ -695,33 +725,54 @@ class BookmarkProxy(Bookmark):
                     raise ValueError("All scope values must be named.")
                 root_state.values[str(self._ns(key))] = value
 
+    async def _scoped_on_bookmarked(self, url: str) -> None:
+        from ..session import session_context
+
+        with session_context(self._proxy_session):
+            await self._on_bookmarked_callbacks.invoke(url)
+
+    async def _scoped_on_restore(self, restore_state: RestoreState) -> None:
+        await self._scoped_invoke_restore_state(
+            self._on_restore_callbacks, restore_state
+        )
+
+    async def _scoped_on_restored(self, restore_state: RestoreState) -> None:
+        await self._scoped_invoke_restore_state(
+            self._on_restored_callbacks, restore_state
+        )
+
+    async def _scoped_invoke_restore_state(
+        self, callbacks: AsyncCallbacks, restore_state: RestoreState
+    ) -> None:
+        from ..session import session_context
+
+        scoped_restore_state = restore_state._state_within_namespace(self._ns)
+        with session_context(self._proxy_session):
+            await callbacks.invoke(scoped_restore_state)
+
     def on_bookmark(
         self,
         callback: (
             Callable[[BookmarkState], None] | Callable[[BookmarkState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-        if self._on_bookmark_callbacks.count() == 0:
-            # Register a proxy callback on the parent session
-            self._root_bookmark.on_bookmark(self._scoped_on_bookmark)
-        return super().on_bookmark(callback)
+        return self._root_hook_register(
+            self._on_bookmark_callbacks,
+            self._root_bookmark.on_bookmark,
+            self._scoped_on_bookmark,
+            callback,
+        )
 
     def on_bookmarked(
         self,
         callback: Callable[[str], None] | Callable[[str], Awaitable[None]],
     ) -> CancelCallback:
-        if self._on_bookmarked_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_bookmarked
-            async def scoped_on_bookmarked(url: str) -> None:
-                if self._on_bookmarked_callbacks.count() == 0:
-                    return
-                with session_context(self._proxy_session):
-                    await self._on_bookmarked_callbacks.invoke(url)
-
-        return super().on_bookmarked(callback)
+        return self._root_hook_register(
+            self._on_bookmarked_callbacks,
+            self._root_bookmark.on_bookmarked,
+            self._scoped_on_bookmarked,
+            callback,
+        )
 
     def on_restore(
         self,
@@ -729,22 +780,12 @@ class BookmarkProxy(Bookmark):
             Callable[[RestoreState], None] | Callable[[RestoreState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-
-        if self._on_restore_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_restore
-            async def scoped_on_restore(restore_state: RestoreState) -> None:
-                if self._on_restore_callbacks.count() == 0:
-                    return
-
-                scoped_restore_state = restore_state._state_within_namespace(self._ns)
-
-                with session_context(self._proxy_session):
-                    await self._on_restore_callbacks.invoke(scoped_restore_state)
-
-        return super().on_restore(callback)
+        return self._root_hook_register(
+            self._on_restore_callbacks,
+            self._root_bookmark.on_restore,
+            self._scoped_on_restore,
+            callback,
+        )
 
     def on_restored(
         self,
@@ -752,22 +793,12 @@ class BookmarkProxy(Bookmark):
             Callable[[RestoreState], None] | Callable[[RestoreState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-
-        if self._on_restored_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_restored
-            async def scoped_on_restored(restore_state: RestoreState) -> None:
-                if self._on_restored_callbacks.count() == 0:
-                    return
-
-                scoped_restore_state = restore_state._state_within_namespace(self._ns)
-
-                with session_context(self._proxy_session):
-                    await self._on_restored_callbacks.invoke(scoped_restore_state)
-
-        return super().on_restored(callback)
+        return self._root_hook_register(
+            self._on_restored_callbacks,
+            self._root_bookmark.on_restored,
+            self._scoped_on_restored,
+            callback,
+        )
 
     @property
     def store(self) -> BookmarkStore:
