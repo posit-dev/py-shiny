@@ -145,7 +145,9 @@ delete_from_www_shared(
   "jqueryui/jquery-ui.theme.css",
   "jqueryui/jquery-ui.theme.min.css",
   "selectize/accessibility/js/selectize-plugin-a11y.js", # TODO: keep this one?
-  "selectize/js/selectize.js"
+  "selectize/js/selectize.js",
+  "shiny.js",
+  "shiny.js.map"
 )
 cli::cli_progress_done()
 
