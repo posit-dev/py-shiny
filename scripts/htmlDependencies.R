@@ -191,3 +191,14 @@ write_python_preset_choices(VERSION_BOOTSTRAP, PRESETS, BUNDLED_PRESETS)
 write_versions_py(bootstrap = VERSION_BOOTSTRAP, requirejs = VERSION_REQUIREJS)
 write_spinners_py(WWW_SHARED)
 write_code_editor_bundle_py(WWW_SHARED)
+
+# Check HTML dependency files ---------------------------------------------------------
+cli::cli_h2("Check that HTML dependency files exist")
+withr::with_dir(.root, {
+  status <- system2("uv", c("run", "python", "scripts/check_html_deps.py"))
+})
+if (status != 0) {
+  cli::cli_abort(
+    "An HTML dependency points to a file that no longer exists. See the list above."
+  )
+}

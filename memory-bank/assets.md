@@ -25,6 +25,12 @@ upstream R packages into the repo:
 - bslib JavaScript bundle: `shiny/www/shared/bslib/components/components.min.js`
 - Upstream package versions are recorded in `shiny/_versions.py`
 
+At the end it runs `scripts/check_html_deps.py`, which fails the import if any
+`HTMLDependency` points to a script or stylesheet that no longer exists (for
+example, a file upstream renamed or one the import script deletes). Run it by
+hand with `uv run python scripts/check_html_deps.py`. When adding a module
+with new `HTMLDependency` functions, add it to `DEP_MODULES` in that script.
+
 Related files:
 
 - `shiny/ui/_html_deps_*.py` — `HTMLDependency` definitions that attach these
