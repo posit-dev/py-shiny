@@ -109,6 +109,10 @@ async function bundle_helper(
     return result;
   } catch (error) {
     console.error("Build failed:", error);
+    // The output folder was emptied before building, so this bundle's files are
+    // now missing. Fail the run (after the other bundles finish) so that isn't
+    // mistaken for a clean build.
+    process.exitCode = 1;
   }
 }
 
