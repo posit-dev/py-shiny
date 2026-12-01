@@ -50,6 +50,12 @@ Client-side code is in `js/`:
   `page-output/`, `spin/`, plus shared `utils/`)
 - Build tool: esbuild via `js/build.ts` (entry points listed in its `opts`)
 - Output: `shiny/www/py-shiny/<component>/` (minified, with source maps)
+- `shiny/www/py-shiny/` is build output only: every build empties it first, so
+  files from a removed entry point disappear (and the "Verify built assets" CI
+  job flags them if they're still committed). Don't put hand-written files there.
+  Files Python reads at runtime, like `js/brand/_brand-yml.scss`, live under `js/`
+  and are listed in `copiedFiles` in `js/build.ts`, which copies them over with a
+  "do not edit" header.
 - Chat and Markdown streaming assets ship in the `shinychat` package, not here
 
 ```bash
