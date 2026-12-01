@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
-* The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file.
+* The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file (#2637).
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
 
