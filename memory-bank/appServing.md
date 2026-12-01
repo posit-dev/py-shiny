@@ -62,8 +62,18 @@ Other `App` pieces:
   guessed MIME type for single files.
 - `shiny/http_staticfiles.py` exports `StaticFiles`/`FileResponse`. Native:
   Starlette's, subclassed to fix `text/plain` content types for `.js` on
-  Windows (#1601). Pyodide (`"pyodide" in sys.modules`): a minimal
-  thread-free reimplementation (no index.html, no directory redirects).
+  Windows (#1601), and to gzip text files (`shiny/_static_compression.py`)
+  when `Accept-Encoding` allows it, for text types of 1 KB or more. Files are
+  compressed in 64 KB chunks as they stream from disk, with no cache, so memory
+  stays flat for large files; each chunk is compressed in a worker thread to
+  keep the event loop free. It skips `Range` requests and files stored
+  compressed (`.gz`, `.svgz`), weakens the ETag (`W/`), and sets
+  `Vary: Accept-Encoding`; `304` and `HEAD` replies get the same headers. Only files on disk are compressed;
+  pages and websocket messages are not, since compressing data next to user
+  input can leak it (BREACH). Single-file `static_assets` routes use a plain
+  `FileResponse` and are not compressed. Pyodide (`"pyodide" in sys.modules`):
+  a minimal thread-free reimplementation (no index.html, no directory
+  redirects, no compression).
 
 ## File uploads
 
