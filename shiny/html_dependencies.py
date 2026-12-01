@@ -77,7 +77,7 @@ def shiny_deps(include_css: bool = True) -> list[HTMLDependency]:
 
 def jquery_deps() -> HTMLDependency:
     """
-    jQuery, which the Shiny runtime and Bootstrap's JavaScript both use.
+    jQuery, which `shiny.js` and Bootstrap's JavaScript are both written against.
 
     Must come before either of them on the page.
     """
