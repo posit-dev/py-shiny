@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Python 3.15 is now supported and tested in CI (#2519).
 
-* Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves (its own and those in `static_assets`). A basic page's files shrink from about 1 MB to about 240 kB. Files are compressed as they stream from disk, so large files don't use extra memory. Pages and session messages are not compressed. (#2636)
+* Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves (its own and those in App provided `static_assets` folders). A basic page's files shrink from about 1 MB to about 240 kB. Files are compressed as they stream from disk, so large files don't use extra memory. Pages and session messages are not compressed. (#2636)
 
 * Added `reactive.debounce()` and `reactive.throttle()`, decorators that slow down how often a reactive function invalidates its readers. They go below `@reactive.calc`; effects and outputs read the debounced calc instead (an effect reacts to it with `@reactive.event()`). To limit an existing calc or input, call them directly, as in `reactive.debounce(input.text, 0.5)`, which returns a calc. `debounce` waits until the changes stop for a set time; `throttle` lets a change through at most once per time window. Use them when a value changes often (typing, slider drags, plot hover) and the work that reads it is slow. Under OpenTelemetry, the calc above them records its span as `reactive.calc debounce <name>` or `reactive.calc throttle <name>`; the reactives behind them record none. (#564)
 
