@@ -12,7 +12,7 @@ from htmltools import TagList
 from starlette.types import Message, Scope
 
 from shiny import App
-from shiny._static_compression import CHUNK_SIZE, _accepts_gzip
+from shiny._static_compression import CHUNK_SIZE, _accepts_gzip, _is_compressible
 
 Reply = tuple[int, dict[str, str], bytes]
 
@@ -194,3 +194,25 @@ def test_static_assets_are_compressed(tmp_path: Path):
 )
 def test_accepts_gzip(accept_encoding: str, expected: bool):
     assert _accepts_gzip(accept_encoding) == expected
+
+
+@pytest.mark.parametrize(
+    ("media_type", "expected"),
+    [
+        ("text/css", True),
+        ("text/javascript", True),
+        ("application/javascript", True),
+        ("application/ld+json", True),
+        ("image/svg+xml", True),
+        ("image/bmp", True),
+        ("image/x-icon", True),
+        ("image/vnd.microsoft.icon", True),
+        ("image/png", False),
+        ("image/jpeg", False),
+        ("image/webp", False),
+        ("font/woff2", False),
+        ("application/octet-stream", False),
+    ],
+)
+def test_is_compressible(media_type: str, expected: bool):
+    assert _is_compressible(media_type) == expected

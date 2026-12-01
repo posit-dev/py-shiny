@@ -27,8 +27,11 @@ MIN_COMPRESS_SIZE = 1024
 
 GZIP_LEVEL = 6
 """
-gzip level (1-9). 6 is zlib's default: `shiny.min.js` (~130 KB) compresses in about
-3ms, and level 9 is barely smaller but up to three times slower on large files.
+gzip level (1-9). 6 is zlib's default. A basic page's 13 dependency files (1,023 KB)
+compress to 237 KB in about 17ms. Sending the 786 KB saved takes about 60ms at
+100 Mbps, so compressing pays off on any network slower than a few hundred Mbps.
+Level 1 is three times faster but 51 KB larger; level 9 is 1 KB smaller but almost
+twice as slow.
 """
 
 CHUNK_SIZE = 64 * 1024
@@ -40,8 +43,13 @@ COMPRESSIBLE_TYPES = {
     "application/manifest+json",
     "application/wasm",
     "application/xml",
-    "image/svg+xml",
     "text/javascript",
+    # Images are only compressed in formats that aren't compressed already. PNG,
+    # JPEG, GIF, WebP, and AVIF shrink by a few percent at most, so they're skipped.
+    "image/bmp",
+    "image/svg+xml",
+    "image/vnd.microsoft.icon",
+    "image/x-icon",
 }
 
 

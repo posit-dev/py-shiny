@@ -58,7 +58,10 @@ if "pyodide" not in sys.modules:
                 )
                 resp.media_type = correct_type
             return maybe_compress_file_response(
-                resp, full_path=full_path, stat_result=stat_result, scope=scope
+                resp,
+                full_path=full_path,
+                stat_result=stat_result,
+                scope=scope,
             )
 
 else:
