@@ -91,7 +91,10 @@ def test_brotli_when_accepted(app: App):
     assert status == 200
     assert headers["content-encoding"] == "br"
     assert headers["vary"] == "Accept-Encoding"
-    assert headers["content-type"].startswith("text/javascript")
+    # Windows may map `.js` to `application/javascript` through the registry
+    assert headers["content-type"].startswith(
+        ("text/javascript", "application/javascript")
+    )
     assert headers["etag"] == f"W/{plain_headers['etag']}"
     assert int(headers["content-length"]) == len(body)
     assert brotli_decompress(body) == plain
