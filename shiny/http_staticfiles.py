@@ -12,7 +12,6 @@ not true when running in native Python, we want to be as safe as possible.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from . import _utils
 
@@ -31,18 +30,25 @@ if "pyodide" not in sys.modules:
 
     import starlette.responses
     import starlette.staticfiles
+    from starlette.types import Scope
+
+    from ._static_compression import maybe_compress_file_response
 
     FileResponse = starlette.responses.FileResponse  # type: ignore
 
-    # Wrapper for StaticFiles to fix .js content-type issues on Windows 10 (see #1601)
+    # Wrapper for StaticFiles that fixes .js content-type issues on Windows 10 (see
+    # #1601) and compresses text files with Brotli or gzip
     class StaticFiles(starlette.staticfiles.StaticFiles):  # type: ignore
         def file_response(
             self,
             full_path: str | os.PathLike[str],
-            *args: Any,
-            **kwargs: Any,
+            stat_result: os.stat_result,
+            scope: Scope,
+            status_code: int = 200,
         ) -> starlette.responses.Response:
-            resp = super().file_response(full_path, *args, **kwargs)
+            resp = super().file_response(
+                full_path, stat_result, scope, status_code=status_code
+            )
             if resp.headers.get("content-type", "").startswith("text/plain"):
                 correct_type = _utils.guess_mime_type(full_path)
                 resp.headers["content-type"] = (
@@ -51,7 +57,9 @@ if "pyodide" not in sys.modules:
                     else correct_type
                 )
                 resp.media_type = correct_type
-            return resp
+            return maybe_compress_file_response(
+                resp, full_path=full_path, stat_result=stat_result, scope=scope
+            )
 
 else:
     # Running in wasm mode; must use our own simple StaticFiles
