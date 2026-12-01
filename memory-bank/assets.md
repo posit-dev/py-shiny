@@ -50,8 +50,7 @@ Client-side code is in `js/`:
   `page-output/`, `spin/`, plus shared `utils/`)
 - Build tool: esbuild via `js/build.ts` (entry points listed in its `opts`)
 - Output: `shiny/www/py-shiny/<component>/` (minified, with source maps)
-- `chat/` and `markdown-stream/` there are older committed builds that
-  `js/build.ts` no longer produces (last touched 2025-05)
+- Chat and Markdown streaming assets ship in the `shinychat` package, not here
 
 ```bash
 make js-build        # One-time build (npm install runs automatically)
