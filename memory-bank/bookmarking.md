@@ -183,7 +183,10 @@ wait:
   proxy destroy.
 - Every `SessionProxy` (nested included) gets a `BookmarkProxy` registered
   directly on the root `AppSession`'s `BookmarkApp`, with the full namespace.
-- Proxy hooks lazily register one forwarding callback on the root.
+- Proxy hooks lazily register one `_scoped_on_*` method on the root per hook, and
+  store its cancel function in `_root_hooks`, keyed by the module's
+  `AsyncCallbacks` for that hook (`_root_hook_register()`). Cancelling the
+  module's last callback for that hook or destroying the module removes it.
   `_scoped_on_bookmark` gives module callbacks unprefixed `values` (copied back
   with the namespace) and a `dir` subfolder `root.dir / ns`. Restore callbacks
   get `RestoreState._state_within_namespace(prefix)` with unprefixed
@@ -230,6 +233,11 @@ wait:
   requires a `ResolvedId`. Trust the code.
 - A static (non-callable) `ui` with bookmarking enabled raises at `App()`
   construction.
+- Saved dates and datetimes are ISO strings after JSON decoding. Sliders must
+  convert them to numeric timestamps before rendering, including each endpoint
+  of a range; `_input_slider._decode_bookmarked_value()` decodes them before
+  `_as_numeric()` applies the usual UTC timestamp conversion. A restored range
+  without exactly two values falls back to the slider's default.
 - Custom `input_bookmark_button(id=...)` (multiple buttons or inside a module)
   is not wired up: exclude the id and add your own effect calling
   `session.bookmark()`.

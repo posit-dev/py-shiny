@@ -916,10 +916,15 @@ class InputCheckboxGroup(
         """
         Expect the selected checkboxes.
 
+        The values must be listed in the order of the choices, which is also the
+        order of the input's value on the server. For example, with choices
+        `["a", "b", "c"]` and `"c"` and `"a"` checked, use
+        `expect_selected(["a", "c"])`; `expect_selected(["c", "a"])` fails.
+
         Parameters
         ----------
         value
-            The expected values of the selected checkboxes.
+            The expected values of the selected checkboxes, in choices order.
         timeout
             The timeout for the expectation. Defaults to `None`.
         """
