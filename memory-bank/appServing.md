@@ -65,8 +65,10 @@ Other `App` pieces:
   Windows (#1601), and to gzip text files (`shiny/_static_compression.py`)
   when `Accept-Encoding` allows it, for text types of 1 KB or more. Files are
   compressed in 64 KB chunks as they stream from disk, with no cache, so memory
-  stays flat for large files. It skips `Range` requests, weakens the ETag
-  (`W/`), and sets `Vary: Accept-Encoding`. Only files on disk are compressed;
+  stays flat for large files; each chunk is compressed in a worker thread to
+  keep the event loop free. It skips `Range` requests and files stored
+  compressed (`.gz`, `.svgz`), weakens the ETag (`W/`), and sets
+  `Vary: Accept-Encoding`; `304` and `HEAD` replies get the same headers. Only files on disk are compressed;
   pages and websocket messages are not, since compressing data next to user
   input can leak it (BREACH). Single-file `static_assets` routes use a plain
   `FileResponse` and are not compressed. Pyodide (`"pyodide" in sys.modules`):

@@ -17,16 +17,28 @@ from shiny._static_compression import CHUNK_SIZE, _accepts_gzip, _is_compressibl
 Reply = tuple[int, dict[str, str], bytes]
 
 
-def asgi_get(app: App, path: str, headers: dict[str, str] | None = None) -> Reply:
-    status, response_headers, bodies = asgi_get_chunks(app, path, headers)
+def asgi_get(
+    app: App,
+    path: str,
+    headers: dict[str, str] | None = None,
+    *,
+    method: str = "GET",
+) -> Reply:
+    status, response_headers, bodies = asgi_get_chunks(
+        app, path, headers, method=method
+    )
     return status, response_headers, b"".join(bodies)
 
 
 def asgi_get_chunks(
-    app: App, path: str, headers: dict[str, str] | None = None
+    app: App,
+    path: str,
+    headers: dict[str, str] | None = None,
+    *,
+    method: str = "GET",
 ) -> tuple[int, dict[str, str], list[bytes]]:
     """
-    GET `path` from `app` over raw ASGI. Test clients decode compressed bodies (and
+    Request `path` from `app` over raw ASGI. Test clients decode compressed bodies (and
     which encodings they ask for depends on what is installed), so talk ASGI
     directly to see the bytes and headers as sent.
     """
@@ -34,7 +46,7 @@ def asgi_get_chunks(
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": "GET",
+        "method": method,
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
@@ -149,6 +161,70 @@ def test_compressed_response_revalidates_with_weak_etag(app: App):
 
     assert status == 304
     assert body == b""
+
+
+def test_not_modified_response_keeps_the_compressed_response_headers(app: App):
+    # A 304 must carry the same `Vary` and `ETag` as the 200 it stands in for, or a
+    # shared cache can mix up the compressed and uncompressed copies
+    path = shiny_script_path(app)
+    _, first_headers, _ = asgi_get(app, path, {"accept-encoding": "gzip"})
+
+    status, headers, _ = asgi_get(
+        app,
+        path,
+        {"accept-encoding": "gzip", "if-none-match": first_headers["etag"]},
+    )
+
+    assert status == 304
+    assert headers["vary"] == "Accept-Encoding"
+    assert headers["etag"] == first_headers["etag"]
+
+
+def test_not_modified_response_without_gzip_keeps_the_plain_etag(app: App):
+    path = shiny_script_path(app)
+    _, first_headers, _ = asgi_get(app, path)
+
+    status, headers, _ = asgi_get(app, path, {"if-none-match": first_headers["etag"]})
+
+    assert status == 304
+    assert headers["vary"] == "Accept-Encoding"
+    assert headers["etag"] == first_headers["etag"]
+    assert not headers["etag"].startswith("W/")
+
+
+def test_head_matches_the_compressed_get_headers(app: App):
+    path = shiny_script_path(app)
+    _, get_headers, _ = asgi_get(app, path, {"accept-encoding": "gzip"})
+
+    status, headers, body = asgi_get(
+        app, path, {"accept-encoding": "gzip"}, method="HEAD"
+    )
+
+    assert status == 200
+    assert body == b""
+    assert headers["content-encoding"] == "gzip"
+    assert headers["vary"] == "Accept-Encoding"
+    assert headers["etag"] == get_headers["etag"]
+    assert "content-length" not in headers
+
+
+def test_files_that_are_already_compressed_are_sent_as_is(tmp_path: Path):
+    # `mimetypes` reports these as text types with a gzip encoding
+    csv = gzip.compress(
+        "".join(f"{i},{i * 7919 % 104729}\n" for i in range(5000)).encode()
+    )
+    svg = gzip.compress(b"<svg>" + b"<g></g>" * 5000 + b"</svg>", compresslevel=0)
+    assert len(csv) > 1024 and len(svg) > 1024
+    (tmp_path / "data.csv.gz").write_bytes(csv)
+    (tmp_path / "icon.svgz").write_bytes(svg)
+    app = App(TagList("hello"), None, static_assets=tmp_path)
+
+    for name, data in (("data.csv.gz", csv), ("icon.svgz", svg)):
+        _, headers, body = asgi_get(app, f"/{name}", {"accept-encoding": "gzip"})
+
+        assert "content-encoding" not in headers
+        assert "vary" not in headers
+        assert body == data
 
 
 def test_binary_and_small_files_are_not_compressed(tmp_path: Path):

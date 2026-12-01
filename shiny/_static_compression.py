@@ -10,15 +10,19 @@ the file is, and nothing is cached between requests.
 
 from __future__ import annotations
 
+import mimetypes
 import os
 import zlib
 from typing import AsyncIterator
 
 import anyio
-from starlette.datastructures import Headers, MutableHeaders
+import anyio.to_thread
+from starlette.datastructures import Headers
 from starlette.responses import Response, StreamingResponse
 from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
+
+from ._utils import guess_mime_type
 
 __all__ = ("maybe_compress_file_response",)
 
@@ -63,17 +67,24 @@ def maybe_compress_file_response(
     """
     Return a gzip-compressed, streamed copy of a static file response, when the
     client accepts gzip and the file is worth compressing. Otherwise return `response`
-    unchanged (with `Vary: Accept-Encoding` added for compressible files, so shared
-    caches keep compressed and uncompressed copies apart).
+    (with `Vary: Accept-Encoding` added for compressible files, so shared caches keep
+    compressed and uncompressed copies apart). `304` and `HEAD` replies get the same
+    headers the compressed `200` would have, with no body.
     """
-    if response.status_code != 200 or scope.get("method") != "GET":
+    method = scope.get("method")
+    if method not in ("GET", "HEAD") or response.status_code not in (200, 304):
         return response
 
-    media_type = response.headers.get("content-type", "").split(";")[0].strip()
-    if not _is_compressible(media_type):
+    # A 304 has no `Content-Type` header, so work the type out from the path
+    content_type = response.headers.get("content-type") or guess_mime_type(full_path)
+    media_type = content_type.split(";")[0].strip()
+    if not _is_compressible(media_type) or _is_already_encoded(full_path):
         return response
 
-    response.headers["vary"] = "Accept-Encoding"
+    # From here on, the headers are changed the same way for a 200, a 304, and a
+    # `HEAD` reply, so a cache sees one consistent set for each file
+    headers = response.headers
+    headers["vary"] = "Accept-Encoding"
 
     request_headers = Headers(scope=scope)
     # Byte ranges refer to the uncompressed file; let starlette serve those
@@ -83,15 +94,13 @@ def maybe_compress_file_response(
     if not _accepts_gzip(request_headers.get("accept-encoding", "")):
         return response
 
-    headers = MutableHeaders(raw=list(response.raw_headers))
-    for name in ("content-length", "accept-ranges"):
-        if name in headers:
-            del headers[name]
-    headers["content-encoding"] = "gzip"
     # The compressed bytes differ from the file, so the validator must be weak
     etag = headers.get("etag")
     if etag is not None and not etag.startswith("W/"):
         headers["etag"] = f"W/{etag}"
+
+    if response.status_code == 304:
+        return response
 
     # Older starlette versions compare `If-None-Match` without dropping the `W/`
     # prefix, so they never match the weak ETag above; check it here instead
@@ -99,6 +108,15 @@ def maybe_compress_file_response(
         request_headers.get("if-none-match", ""), etag
     ):
         return NotModifiedResponse(headers)
+
+    for name in ("content-length", "accept-ranges"):
+        if name in headers:
+            del headers[name]
+    headers["content-encoding"] = "gzip"
+
+    if method == "HEAD":
+        # Starlette sends only the headers for `HEAD`, so there is nothing to compress
+        return response
 
     return StreamingResponse(
         _gzip_file_chunks(os.fspath(full_path)),
@@ -112,7 +130,9 @@ async def _gzip_file_chunks(path: str) -> AsyncIterator[bytes]:
     compressor = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, 31)
     async with await anyio.open_file(path, "rb") as f:
         while chunk := await f.read(CHUNK_SIZE):
-            compressed = compressor.compress(chunk)
+            # zlib releases the GIL, so a worker thread keeps the event loop free for
+            # other sessions while a large file is compressed
+            compressed = await anyio.to_thread.run_sync(compressor.compress, chunk)
             if compressed:
                 yield compressed
     yield compressor.flush()
@@ -123,6 +143,14 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
     return any(
         tag.strip().removeprefix("W/") == etag for tag in if_none_match.split(",")
     )
+
+
+def _is_already_encoded(path: str | os.PathLike[str]) -> bool:
+    """
+    Whether the file is stored compressed (e.g. `data.csv.gz`, `icon.svgz`). These
+    keep the media type of their contents, but compressing them again saves nothing.
+    """
+    return mimetypes.guess_type(os.fspath(path))[1] is not None
 
 
 def _is_compressible(media_type: str) -> bool:
