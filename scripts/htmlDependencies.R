@@ -134,10 +134,18 @@ delete_from_www_shared(
   # Remove non-minified or unused files
   "datepicker/css/bootstrap-datepicker3.css",
   "datepicker/js/bootstrap-datepicker.js",
+  # The minified datepicker already bundles every locale
+  "datepicker/js/locales",
   "datepicker/scss",
+  # Only used by showcase mode, which py-shiny doesn't have
+  "highlight",
+  "shiny-showcase.css",
+  "shiny-showcase.js",
+  "shiny-showcase.js.map",
   "ionrangeslider/js/ion.rangeSlider.js",
   "ionrangeslider/scss",
   "jquery/jquery-3.6.0.js",
+  "jqueryui/index.html",
   "jqueryui/jquery-ui.css",
   "jqueryui/jquery-ui.js",
   "jqueryui/jquery-ui.structure.css",
