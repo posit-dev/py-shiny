@@ -37,7 +37,7 @@ if "pyodide" not in sys.modules:
     FileResponse = starlette.responses.FileResponse  # type: ignore
 
     # Wrapper for StaticFiles that fixes .js content-type issues on Windows 10 (see
-    # #1601) and compresses text files with Brotli or gzip
+    # #1601) and gzip-compresses text files
     class StaticFiles(starlette.staticfiles.StaticFiles):  # type: ignore
         def file_response(
             self,

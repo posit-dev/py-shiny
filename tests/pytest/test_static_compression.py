@@ -6,25 +6,25 @@ import asyncio
 import gzip
 import re
 from pathlib import Path
-from typing import cast
 
-import brotli  # pyright: ignore[reportMissingTypeStubs]
 import pytest
 from htmltools import TagList
 from starlette.types import Message, Scope
 
 from shiny import App
-from shiny._static_compression import _choose_encoding
+from shiny._static_compression import CHUNK_SIZE, _accepts_gzip
 
 Reply = tuple[int, dict[str, str], bytes]
 
 
-def brotli_decompress(data: bytes) -> bytes:
-    decompressed = brotli.decompress(data)  # pyright: ignore
-    return cast(bytes, decompressed)
-
-
 def asgi_get(app: App, path: str, headers: dict[str, str] | None = None) -> Reply:
+    status, response_headers, bodies = asgi_get_chunks(app, path, headers)
+    return status, response_headers, b"".join(bodies)
+
+
+def asgi_get_chunks(
+    app: App, path: str, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], list[bytes]]:
     """
     GET `path` from `app` over raw ASGI. Test clients decode compressed bodies (and
     which encodings they ask for depends on what is installed), so talk ASGI
@@ -64,8 +64,8 @@ def asgi_get(app: App, path: str, headers: dict[str, str] | None = None) -> Repl
 
     start = messages[0]
     response_headers = {k.decode(): v.decode() for k, v in start["headers"]}
-    body = b"".join(m.get("body", b"") for m in messages[1:])
-    return start["status"], response_headers, body
+    bodies = [m.get("body", b"") for m in messages[1:]]
+    return start["status"], response_headers, bodies
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def shiny_script_path(app: App) -> str:
     return "/" + match.group(1).lstrip("/")
 
 
-def test_brotli_when_accepted(app: App):
+def test_gzip_when_accepted(app: App):
     path = shiny_script_path(app)
     _, plain_headers, plain = asgi_get(app, path)
 
@@ -89,26 +89,31 @@ def test_brotli_when_accepted(app: App):
     )
 
     assert status == 200
-    assert headers["content-encoding"] == "br"
+    assert headers["content-encoding"] == "gzip"
     assert headers["vary"] == "Accept-Encoding"
     # Windows may map `.js` to `application/javascript` through the registry
     assert headers["content-type"].startswith(
         ("text/javascript", "application/javascript")
     )
     assert headers["etag"] == f"W/{plain_headers['etag']}"
-    assert int(headers["content-length"]) == len(body)
-    assert brotli_decompress(body) == plain
+    # Streamed, so the length isn't known up front
+    assert "content-length" not in headers
+    assert gzip.decompress(body) == plain
     assert len(body) < len(plain) / 2
 
 
-def test_gzip_when_brotli_not_accepted(app: App):
-    path = shiny_script_path(app)
-    _, _, plain = asgi_get(app, path)
+def test_large_files_stream_in_chunks(tmp_path: Path):
+    # Random-looking text, so the compressed output is too big for a single chunk
+    data = "".join(f"{i:x} {i * 7919 % 104729:x}\n" for i in range(200_000)).encode()
+    assert len(data) > 4 * CHUNK_SIZE
+    (tmp_path / "big.txt").write_bytes(data)
+    app = App(TagList("hello"), None, static_assets=tmp_path)
 
-    _, headers, body = asgi_get(app, path, {"accept-encoding": "gzip"})
+    _, headers, bodies = asgi_get_chunks(app, "/big.txt", {"accept-encoding": "gzip"})
 
     assert headers["content-encoding"] == "gzip"
-    assert gzip.decompress(body) == plain
+    assert len([b for b in bodies if b]) > 1
+    assert gzip.decompress(b"".join(bodies)) == data
 
 
 def test_uncompressed_when_nothing_accepted(app: App):
@@ -125,19 +130,21 @@ def test_range_requests_are_not_compressed(app: App):
 
     # Starlette serves the byte range (or, in old versions, the whole file);
     # either way the bytes must be the file's own
-    _, headers, _ = asgi_get(app, path, {"accept-encoding": "br", "range": "bytes=0-9"})
+    _, headers, _ = asgi_get(
+        app, path, {"accept-encoding": "gzip", "range": "bytes=0-9"}
+    )
 
     assert "content-encoding" not in headers
 
 
 def test_compressed_response_revalidates_with_weak_etag(app: App):
     path = shiny_script_path(app)
-    _, first_headers, _ = asgi_get(app, path, {"accept-encoding": "br"})
+    _, first_headers, _ = asgi_get(app, path, {"accept-encoding": "gzip"})
 
     status, _, body = asgi_get(
         app,
         path,
-        {"accept-encoding": "br", "if-none-match": first_headers["etag"]},
+        {"accept-encoding": "gzip", "if-none-match": first_headers["etag"]},
     )
 
     assert status == 304
@@ -149,8 +156,8 @@ def test_binary_and_small_files_are_not_compressed(tmp_path: Path):
     (tmp_path / "small.css").write_text("body { color: red; }")
     app = App(TagList("hello"), None, static_assets=tmp_path)
 
-    _, png_headers, _ = asgi_get(app, "/image.png", {"accept-encoding": "br"})
-    _, css_headers, _ = asgi_get(app, "/small.css", {"accept-encoding": "br"})
+    _, png_headers, _ = asgi_get(app, "/image.png", {"accept-encoding": "gzip"})
+    _, css_headers, _ = asgi_get(app, "/small.css", {"accept-encoding": "gzip"})
 
     assert "content-encoding" not in png_headers
     assert "vary" not in png_headers
@@ -162,28 +169,28 @@ def test_static_assets_are_compressed(tmp_path: Path):
     (tmp_path / "app.css").write_text("body { color: red; }\n" * 200)
     app = App(TagList("hello"), None, static_assets=tmp_path)
 
-    _, headers, body = asgi_get(app, "/app.css", {"accept-encoding": "br"})
+    _, headers, body = asgi_get(app, "/app.css", {"accept-encoding": "gzip"})
 
-    assert headers["content-encoding"] == "br"
-    assert brotli_decompress(body) == (tmp_path / "app.css").read_bytes()
+    assert headers["content-encoding"] == "gzip"
+    assert gzip.decompress(body) == (tmp_path / "app.css").read_bytes()
 
 
 @pytest.mark.parametrize(
     ("accept_encoding", "expected"),
     [
-        ("", None),
-        ("identity", None),
-        ("gzip, deflate, br, zstd", "br"),
-        ("gzip", "gzip"),
-        ("BR", "br"),
-        ("br;q=0, gzip", "gzip"),
-        ("br;q=0.5, gzip;q=0.9", "gzip"),
-        ("br;q=0.9, gzip;q=0.9", "br"),
-        ("*", "br"),
-        ("*;q=0", None),
-        ("gzip;q=0, *", "br"),
-        ("br;q=oops, gzip", "gzip"),
+        ("", False),
+        ("identity", False),
+        ("br", False),
+        ("gzip, deflate, br, zstd", True),
+        ("GZIP", True),
+        ("gzip;q=0", False),
+        ("gzip;q=0.5", True),
+        ("*", True),
+        ("*;q=0", False),
+        ("gzip;q=0, *", False),
+        ("br, *;q=0.1", True),
+        ("gzip;q=oops", False),
     ],
 )
-def test_choose_encoding(accept_encoding: str, expected: str | None):
-    assert _choose_encoding(accept_encoding) == expected
+def test_accepts_gzip(accept_encoding: str, expected: bool):
+    assert _accepts_gzip(accept_encoding) == expected

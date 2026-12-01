@@ -63,7 +63,6 @@ dependencies = [
     "typing-extensions>=4.10.0",
     "uvicorn>=0.23.0;platform_system!='Emscripten'",
     "starlette>=0.17.1",
-    "brotli>=1.2.0;platform_system!='Emscripten'",
     "websockets>=13.0",
     "htmltools>=0.7.0",
     "click>=8.1.4;platform_system!='Emscripten'",

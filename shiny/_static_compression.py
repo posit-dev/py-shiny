@@ -1,38 +1,38 @@
 """
-Brotli and gzip compression for static files (HTML dependencies and static assets).
+gzip compression for static files (HTML dependencies and static assets).
 
 Only files on disk are compressed. They hold no secrets or user input, so the size of
 the compressed body tells an attacker nothing (unlike pages or session messages, which
-could leak data through compression; see BREACH). Compressed bodies are cached in
-memory by path, modification time, size, and encoding, so each file is compressed
-once per process.
+could leak data through compression; see BREACH). Each file is compressed while it
+streams from disk, a chunk at a time, so memory use stays small no matter how large
+the file is, and nothing is cached between requests.
 """
 
 from __future__ import annotations
 
-import gzip
 import os
-from functools import lru_cache
-from typing import Literal, cast
+import zlib
+from typing import AsyncIterator
 
-import brotli  # pyright: ignore[reportMissingTypeStubs]
+import anyio
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 from starlette.staticfiles import NotModifiedResponse
 from starlette.types import Scope
 
 __all__ = ("maybe_compress_file_response",)
 
-Encoding = Literal["br", "gzip"]
-
 MIN_COMPRESS_SIZE = 1024
 """Files smaller than this many bytes are sent as-is; compressing them saves little."""
 
-BROTLI_QUALITY = 9
+GZIP_LEVEL = 6
 """
-Brotli quality (0-11). 9 compresses `shiny.min.js.map` (~700 KB) in about 25ms and
-beats gzip; 11 is ~10% smaller but takes close to a second for the same file.
+gzip level (1-9). 6 is zlib's default: `shiny.min.js` (~130 KB) compresses in about
+3ms, and level 9 is barely smaller but up to three times slower on large files.
 """
+
+CHUNK_SIZE = 64 * 1024
+"""Bytes read from disk and compressed at a time."""
 
 COMPRESSIBLE_TYPES = {
     "application/javascript",
@@ -53,8 +53,8 @@ def maybe_compress_file_response(
     scope: Scope,
 ) -> Response:
     """
-    Return a Brotli- or gzip-compressed copy of a static file response, when the
-    client accepts it and the file is worth compressing. Otherwise return `response`
+    Return a gzip-compressed, streamed copy of a static file response, when the
+    client accepts gzip and the file is worth compressing. Otherwise return `response`
     unchanged (with `Vary: Accept-Encoding` added for compressible files, so shared
     caches keep compressed and uncompressed copies apart).
     """
@@ -72,15 +72,14 @@ def maybe_compress_file_response(
     if "range" in request_headers or stat_result.st_size < MIN_COMPRESS_SIZE:
         return response
 
-    encoding = _choose_encoding(request_headers.get("accept-encoding", ""))
-    if encoding is None:
+    if not _accepts_gzip(request_headers.get("accept-encoding", "")):
         return response
 
     headers = MutableHeaders(raw=list(response.raw_headers))
     for name in ("content-length", "accept-ranges"):
         if name in headers:
             del headers[name]
-    headers["content-encoding"] = encoding
+    headers["content-encoding"] = "gzip"
     # The compressed bytes differ from the file, so the validator must be weak
     etag = headers.get("etag")
     if etag is not None and not etag.startswith("W/"):
@@ -93,13 +92,22 @@ def maybe_compress_file_response(
     ):
         return NotModifiedResponse(headers)
 
-    body = _compressed_file(
-        os.fspath(full_path),
-        mtime_ns=stat_result.st_mtime_ns,
-        size=stat_result.st_size,
-        encoding=encoding,
+    return StreamingResponse(
+        _gzip_file_chunks(os.fspath(full_path)),
+        status_code=200,
+        headers=dict(headers),
     )
-    return Response(content=body, status_code=200, headers=dict(headers))
+
+
+async def _gzip_file_chunks(path: str) -> AsyncIterator[bytes]:
+    # `wbits=31` writes the gzip header and trailer around the deflate data
+    compressor = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, 31)
+    async with await anyio.open_file(path, "rb") as f:
+        while chunk := await f.read(CHUNK_SIZE):
+            compressed = compressor.compress(chunk)
+            if compressed:
+                yield compressed
+    yield compressor.flush()
 
 
 def _etag_matches(if_none_match: str, etag: str) -> bool:
@@ -117,10 +125,10 @@ def _is_compressible(media_type: str) -> bool:
     )
 
 
-def _choose_encoding(accept_encoding: str) -> Encoding | None:
+def _accepts_gzip(accept_encoding: str) -> bool:
     """
-    Pick the encoding the client prefers (by `q` value) among Brotli and gzip, or
-    `None` if it accepts neither. Ties go to Brotli, which compresses better.
+    Whether the client accepts gzip: listed (or matched by `*`) with a `q` value
+    above 0.
     """
     weights: dict[str, float] = {}
     for part in accept_encoding.split(","):
@@ -138,29 +146,4 @@ def _choose_encoding(accept_encoding: str) -> Encoding | None:
                     weight = 0.0
         weights[name] = weight
 
-    wildcard = weights.get("*", 0.0)
-    best: Encoding | None = None
-    best_weight = 0.0
-    for encoding in ("br", "gzip"):
-        weight = weights.get(encoding, wildcard)
-        if weight > best_weight:
-            best, best_weight = encoding, weight
-    return best
-
-
-@lru_cache(maxsize=256)
-def _compressed_file(
-    path: str, *, mtime_ns: int, size: int, encoding: Encoding
-) -> bytes:
-    # `mtime_ns` and `size` are only part of the cache key, so an edited file is
-    # compressed again instead of served stale
-    with open(path, "rb") as f:
-        data = f.read()
-    if encoding == "br":
-        return cast(
-            bytes,
-            brotli.compress(  # pyright: ignore[reportUnknownMemberType]
-                data, quality=BROTLI_QUALITY
-            ),
-        )
-    return gzip.compress(data, compresslevel=6, mtime=0)
+    return weights.get("gzip", weights.get("*", 0.0)) > 0

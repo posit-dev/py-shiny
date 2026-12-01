@@ -62,9 +62,10 @@ Other `App` pieces:
   guessed MIME type for single files.
 - `shiny/http_staticfiles.py` exports `StaticFiles`/`FileResponse`. Native:
   Starlette's, subclassed to fix `text/plain` content types for `.js` on
-  Windows (#1601), and to compress text files (`shiny/_static_compression.py`):
-  Brotli or gzip, per `Accept-Encoding`, for text types of 1 KB or more,
-  cached in memory per file. It skips `Range` requests, weakens the ETag
+  Windows (#1601), and to gzip text files (`shiny/_static_compression.py`)
+  when `Accept-Encoding` allows it, for text types of 1 KB or more. Files are
+  compressed in 64 KB chunks as they stream from disk, with no cache, so memory
+  stays flat for large files. It skips `Range` requests, weakens the ETag
   (`W/`), and sets `Vary: Accept-Encoding`. Only files on disk are compressed;
   pages and websocket messages are not, since compressing data next to user
   input can leak it (BREACH). Single-file `static_assets` routes use a plain
