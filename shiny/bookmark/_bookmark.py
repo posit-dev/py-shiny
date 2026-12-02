@@ -648,6 +648,13 @@ class BookmarkProxy(Bookmark):
         cancel the root registration.
         """
 
+        self._destroyed = False
+        """
+        Whether the module has been destroyed. A destroyed module registers no new
+        callbacks, since they would never run and nothing would remove their root
+        hooks.
+        """
+
         # Be sure root bookmark has access to proxy's excluded values
         def exclude_cb() -> list[str]:
             return [str(self._ns(name)) for name in self.exclude]
@@ -655,10 +662,20 @@ class BookmarkProxy(Bookmark):
         self._root_bookmark._on_get_exclude.append(exclude_cb)
 
         def on_destroy() -> None:
+            self._destroyed = True
             self._root_bookmark._on_get_exclude.remove(exclude_cb)
             for cancel_root_hook in self._root_hooks.values():
                 cancel_root_hook()
             self._root_hooks.clear()
+            # Nothing runs these once the root hooks are gone; drop them so the
+            # module doesn't keep them (and what they capture) alive.
+            for callbacks in (
+                self._on_bookmark_callbacks,
+                self._on_bookmarked_callbacks,
+                self._on_restore_callbacks,
+                self._on_restored_callbacks,
+            ):
+                callbacks.clear()
 
         session_proxy.on_destroy(on_destroy)
 
@@ -669,6 +686,19 @@ class BookmarkProxy(Bookmark):
         scoped_callback: Callable[..., Awaitable[None]],
         callback: Callable[..., None] | Callable[..., Awaitable[None]],
     ) -> CancelCallback:
+        if self._destroyed:
+            # Session close destroys every module, so work that outlives the
+            # connection may still register here; that isn't an app bug.
+            if self._root_session._is_closed():
+                return lambda: None
+
+            warnings.warn(
+                f"Module `{self._ns}` was destroyed, so this bookmark callback "
+                "was not registered.",
+                stacklevel=3,
+            )
+            return lambda: None
+
         if callbacks not in self._root_hooks:
             self._root_hooks[callbacks] = register_on_root(scoped_callback)
 

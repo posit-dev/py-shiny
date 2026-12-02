@@ -828,6 +828,83 @@ async def test_module_bookmark_callback_runs_once_after_replacement(hook: str):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_bookmark_callback_after_destroy_is_not_registered(hook: str):
+    """A callback registered on a destroyed module is kept nowhere."""
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    root_callbacks = getattr(root.bookmark, f"_{hook}_callbacks")
+    module_callbacks = getattr(module.bookmark, f"_{hook}_callbacks")
+    initial = root_callbacks.count()
+
+    def callback(value: object) -> None:
+        pass
+
+    await module.destroy()
+    with pytest.warns(UserWarning, match="`mod` was destroyed") as record:
+        cancel = getattr(module.bookmark, hook)(callback)
+    # The warning points at the caller, not at shiny's internals.
+    assert record[0].filename == __file__
+    assert root_callbacks.count() == initial
+    assert module_callbacks.count() == 0
+    cancel()
+    assert root_callbacks.count() == initial
+
+    # A module re-created with the same id gets a new scope and works as usual.
+    recreated = root.make_scope("mod")
+    getattr(recreated.bookmark, hook)(callback)
+    assert root_callbacks.count() == initial + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_destroy_drops_module_bookmark_callbacks(hook: str):
+    """Destroy drops the module's own callbacks; their cancel stays safe to call."""
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    module_callbacks = getattr(module.bookmark, f"_{hook}_callbacks")
+
+    def callback(value: object) -> None:
+        pass
+
+    cancel = getattr(module.bookmark, hook)(callback)
+    assert module_callbacks.count() == 1
+
+    await module.destroy()
+    assert module_callbacks.count() == 0
+    cancel()
+    assert module_callbacks.count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hook", ["on_bookmark", "on_bookmarked", "on_restore", "on_restored"]
+)
+async def test_module_bookmark_callback_after_session_close_does_not_warn(hook: str):
+    """Session close destroys modules too, but registering afterward isn't a bug."""
+    root = _make_real_app_session()
+    module = root.make_scope("mod")
+    root_callbacks = getattr(root.bookmark, f"_{hook}_callbacks")
+    module_callbacks = getattr(module.bookmark, f"_{hook}_callbacks")
+    initial = root_callbacks.count()
+
+    def callback(value: object) -> None:
+        pass
+
+    await root._run_session_ended_tasks()
+    assert root._is_closed()
+
+    # pytest.ini turns warnings into errors, so a warning here fails the test.
+    getattr(module.bookmark, hook)(callback)
+    assert root_callbacks.count() == initial
+    assert module_callbacks.count() == 0
+
+
+@pytest.mark.asyncio
 async def test_destroy_cleans_up_bookmark_proxy_registrations():
     """destroy() removes BookmarkProxy's _on_get_exclude entry from root session."""
     root = _make_real_app_session()
