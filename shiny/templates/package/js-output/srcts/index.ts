@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css, nothing } from "lit";
 import { property } from "lit/decorators.js";
 
 import { makeOutputBindingWebComponent } from "@posit-dev/shiny-bindings-core";
@@ -16,6 +16,9 @@ export class CustomComponentEl extends LitElement {
   static override styles = css`
     :host {
       display: block;
+    }
+
+    .container {
       border: solid 1px gray;
       padding: 16px;
       max-width: 800px;
@@ -23,20 +26,24 @@ export class CustomComponentEl extends LitElement {
   `;
 
   /**
-   * The number of times the button has been clicked.
+   * The value sent by the server, or `null` when the output is empty.
    */
   @property({ type: Number })
-  count: number | null = 0;
+  count: number | null = null;
 
-  // `payload` is `null` when the render function returns `None`; show no value.
+  // `payload` is `null` when the render function returns `None`.
   onNewValue(payload: Payload | null) {
-    this.count = payload ? payload.value : null;
+    this.count = payload?.value ?? null;
   }
 
   override render() {
+    // Draw nothing (not even the border) when the output is empty.
+    if (this.count === null) return nothing;
     return html`
-      <span part="display"> Value: ${this.count} </span>
-      <slot></slot>
+      <div class="container">
+        <span part="display"> Value: ${this.count} </span>
+        <slot></slot>
+      </div>
     `;
   }
 }
