@@ -650,8 +650,9 @@ class BookmarkProxy(Bookmark):
 
         self._destroyed = False
         """
-        Whether the module has been destroyed. A destroyed module adds no root hooks,
-        since nothing would remove them.
+        Whether the module has been destroyed. A destroyed module registers no new
+        callbacks, since they would never run and nothing would remove their root
+        hooks.
         """
 
         # Be sure root bookmark has access to proxy's excluded values
@@ -676,7 +677,20 @@ class BookmarkProxy(Bookmark):
         scoped_callback: Callable[..., Awaitable[None]],
         callback: Callable[..., None] | Callable[..., Awaitable[None]],
     ) -> CancelCallback:
-        if not self._destroyed and callbacks not in self._root_hooks:
+        if self._destroyed:
+            # Session close destroys every module, so work that outlives the
+            # connection may still register here; that isn't an app bug.
+            if self._root_session._is_closed():
+                return lambda: None
+
+            warnings.warn(
+                f"Module `{self._ns}` was destroyed, so this bookmark callback "
+                "was not registered.",
+                stacklevel=3,
+            )
+            return lambda: None
+
+        if callbacks not in self._root_hooks:
             self._root_hooks[callbacks] = register_on_root(scoped_callback)
 
         cancel_registration = callbacks.register(wrap_async(callback))

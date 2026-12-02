@@ -187,7 +187,9 @@ wait:
   store its cancel function in `_root_hooks`, keyed by the module's
   `AsyncCallbacks` for that hook (`_root_hook_register()`). Cancelling the
   module's last callback for that hook or destroying the module removes it.
-  After destroy, `_destroyed` stops new root hooks; a module re-created with the
+  After destroy, `_destroyed` makes new registrations a no-op (no module
+  callback, no root hook) that warns, unless the session has closed (close
+  destroys every module). A module re-created with the
   same id gets a new `SessionProxy` and `BookmarkProxy`, so it is unaffected.
   `_scoped_on_bookmark` gives module callbacks unprefixed `values` (copied back
   with the namespace) and a `dir` subfolder `root.dir / ns`. Restore callbacks

@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
 
-* A bookmark callback registered on a module after the module is destroyed is no longer added to the session, so it never runs. Before, it ran on every later bookmark or restore and stayed registered until the session ended (#2628).
+* Registering a bookmark callback on a destroyed module session now warns and skips the registration. If the callback is still needed, register it from a new module session (#2628).
 
 * Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
 
