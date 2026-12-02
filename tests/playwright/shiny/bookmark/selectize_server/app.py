@@ -24,13 +24,16 @@ def app_ui(request: Request):
         ui.input_selectize("multi", "Multiple", choices=[], multiple=True),
         mod_ui("m"),
         ui.input_action_button("reset", "Reset choices"),
+        ui.input_selectize("late", "Late", choices=[]),
+        ui.input_action_button("load", "Load late choices"),
+        ui.output_code("late_value"),
         ui.input_bookmark_button(),
         ui.output_code("values"),
     )
 
 
 def server(input: Inputs, output: Outputs, session: Session):
-    session.bookmark.exclude.append("reset")
+    session.bookmark.exclude.extend(["reset", "load"])
 
     ui.update_selectize("single", choices=CHOICES, server=True)
     ui.update_selectize("multi", choices=CHOICES, server=True)
@@ -42,6 +45,16 @@ def server(input: Inputs, output: Outputs, session: Session):
     @reactive.event(input.reset, ignore_init=True)
     def _():
         ui.update_selectize("single", choices=CHOICES, server=True)
+
+    # A first update that runs after the first cycle doesn't use the restored value.
+    @reactive.effect
+    @reactive.event(input.load, ignore_init=True)
+    def _():
+        ui.update_selectize("late", choices=CHOICES, server=True)
+
+    @render.code
+    def late_value():
+        return str(input.late())
 
     @render.code
     def values():

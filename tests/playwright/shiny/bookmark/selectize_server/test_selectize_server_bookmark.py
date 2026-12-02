@@ -47,12 +47,29 @@ def test_selectize_server_bookmark(page: Page, local_app: ShinyAppProc) -> None:
 def test_selectize_server_bookmark_bad_value(
     page: Page, local_app: ShinyAppProc
 ) -> None:
-    # A hand-edited bookmark URL can hold values that aren't strings. The session
-    # must keep working, and those inputs fall back to their defaults.
+    # A hand-edited bookmark URL can hold values that aren't strings, or aren't
+    # choices. The session must keep working, and those values are dropped.
     query = urlencode(
-        {"single": json.dumps(5), "multi": json.dumps(["Week", 1]), "m-x": '"Week"'}
+        {
+            "single": json.dumps("Year"),
+            "multi": json.dumps(["Week", 1]),
+            "m-x": json.dumps(["Year", "Week"]),
+        }
     )
     page.goto(f"{local_app.url}?_inputs_&{query}")
     OutputCode(page, "values").expect_value(
         json.dumps(dict(single="Day", multi=[], module="Week"))
     )
+
+
+def test_selectize_server_bookmark_late_update(
+    page: Page, local_app: ShinyAppProc
+) -> None:
+    # The restored value is only used during the first reactive flush, even if it
+    # was never read.
+    page.goto(f"{local_app.url}?_inputs_&late={json.dumps('Week')}")
+    OutputCode(page, "values").expect_value(
+        json.dumps(dict(single="Day", multi=[], module="Day"))
+    )
+    InputActionButton(page, "load").click()
+    OutputCode(page, "late_value").expect_value("Day")
