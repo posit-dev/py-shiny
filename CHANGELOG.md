@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
 
+* Fixed a browser error in the `js-output` package template when its render function returns `None`. The output is now empty (#2629).
+
 * Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
 
 * Restoring a bookmark containing `ui.input_selectize()` now preserves the available choices and restores only the selection. Previously, single selections and empty multi-selections saved as `null` caused an error, while multi-selections replaced the available choices with the saved values (#2609).
