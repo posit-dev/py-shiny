@@ -667,6 +667,15 @@ class BookmarkProxy(Bookmark):
             for cancel_root_hook in self._root_hooks.values():
                 cancel_root_hook()
             self._root_hooks.clear()
+            # Nothing runs these once the root hooks are gone; drop them so the
+            # module doesn't keep them (and what they capture) alive.
+            for callbacks in (
+                self._on_bookmark_callbacks,
+                self._on_bookmarked_callbacks,
+                self._on_restore_callbacks,
+                self._on_restored_callbacks,
+            ):
+                callbacks.clear()
 
         session_proxy.on_destroy(on_destroy)
 
