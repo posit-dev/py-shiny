@@ -25,6 +25,12 @@ upstream R packages into the repo:
 - bslib JavaScript bundle: `shiny/www/shared/bslib/components/components.min.js`
 - Upstream package versions are recorded in `shiny/_versions.py`
 
+At the end it runs `scripts/check_html_deps.py`, which fails the import if any
+`HTMLDependency` points to a script or stylesheet that no longer exists (for
+example, a file upstream renamed or one the import script deletes). Run it by
+hand with `uv run python scripts/check_html_deps.py`. When adding a module
+with new `HTMLDependency` functions, add it to `DEP_MODULES` in that script.
+
 Related files:
 
 - `shiny/ui/_html_deps_*.py` — `HTMLDependency` definitions that attach these
@@ -44,8 +50,13 @@ Client-side code is in `js/`:
   `page-output/`, `spin/`, plus shared `utils/`)
 - Build tool: esbuild via `js/build.ts` (entry points listed in its `opts`)
 - Output: `shiny/www/py-shiny/<component>/` (minified, with source maps)
-- `chat/` and `markdown-stream/` there are older committed builds that
-  `js/build.ts` no longer produces (last touched 2025-05)
+- `shiny/www/py-shiny/` is build output only: every build empties it first, so
+  files from a removed entry point disappear (and the "Verify built assets" CI
+  job flags them if they're still committed). Don't put hand-written files there.
+  Files Python reads at runtime, like `js/brand/_brand-yml.scss`, live under `js/`
+  and are listed in `copiedFiles` in `js/build.ts`, which copies them over with a
+  "do not edit" header.
+- Chat and Markdown streaming assets ship in the `shinychat` package, not here
 
 ```bash
 make js-build        # One-time build (npm install runs automatically)

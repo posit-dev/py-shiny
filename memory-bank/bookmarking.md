@@ -116,6 +116,15 @@ mode, code editor, submit textarea, file, navsets (`_navs.py`), accordion,
 sidebar, and toolbar. Not restored: `input_password` (never bookmarked),
 action/task buttons.
 
+`ui.update_selectize(server=True)` is the one updater that reads restored
+values: with `selected=None` it falls back to the session's restore context
+(`_restored_selectize_value()` in `shiny/ui/_input_update.py`), because the
+page's `choices=[]` has no option to mark as selected. It only does so before
+`RestoreContext._flushed` is set (the end of the session's first cycle), since
+values nobody read stay available after that and a later first call must not
+replace the user's picks. Values that aren't strings or aren't in the new
+choices are dropped.
+
 File inputs (`ui.input_file`): the restored value is put into a `data-restore`
 attribute; the client sends it back typed `shiny.file`, whose handler in
 `shiny/input_handler.py` copies files from the restore dir (via
@@ -219,7 +228,7 @@ wait:
   [concurrencyTesting.md](concurrencyTesting.md)).
 - Playwright: `tests/playwright/shiny/bookmark/` — `callbacks/`, `dir/`
   (per-app and global dir fns), `modal/`, `modules/` (core, express, recursive;
-  url and server via `SHINY_BOOKMARK_STORE`), `chat/`. Per-input apps under
+  url and server via `SHINY_BOOKMARK_STORE`), `chat/`, `selectize_server/`. Per-input apps under
   `tests/playwright/ai_generated_apps/bookmark/`.
 - Use `utils.bookmark_utils.load_bookmark_url(page)` instead of `page.reload()`:
   Firefox restores form values on reload and masks restore bugs.

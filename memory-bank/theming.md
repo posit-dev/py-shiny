@@ -17,7 +17,7 @@ Key files:
 | `shiny/ui/_theme.py` | `Theme`, `SassCompileArgs`, `path_pkg_preset()`, `check_theme_pkg_installed()` |
 | `shiny/ui/_theme_presets.py` | Generated preset lists (`ShinyThemePreset`, `shiny_theme_presets`, `shiny_theme_presets_bundled`, `shiny_theme_presets_bootswatch`) |
 | `shiny/ui/_theme_brand.py` | `ThemeBrand(Theme)`, `BrandBootstrapConfig`, built by `Theme.from_brand()` |
-| `shiny/www/py-shiny/brand/_brand-yml.scss` | py-shiny's own Sass layer file used for brand themes (not vendored) |
+| `js/brand/_brand-yml.scss` | py-shiny's own Sass layer file used for brand themes (not vendored). Edit it here; `make js-build` copies it to `shiny/www/py-shiny/brand/`, where `ThemeBrand` reads it at runtime |
 | `shiny/ui/_html_deps_external.py` | `shiny_page_theme_deps()`, `bootstrap_deps()`, `ThemeProvider` |
 | `shiny/ui/_input_dark_mode.py` | `input_dark_mode()`, `update_dark_mode()` |
 | `shiny/www/shared/sass/preset/<preset>/` | Vendored preset Sass layers (plus `bootstrap.min.css` for bundled presets) |

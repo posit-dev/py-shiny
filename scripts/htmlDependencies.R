@@ -134,10 +134,18 @@ delete_from_www_shared(
   # Remove non-minified or unused files
   "datepicker/css/bootstrap-datepicker3.css",
   "datepicker/js/bootstrap-datepicker.js",
+  # The minified datepicker already bundles every locale
+  "datepicker/js/locales",
   "datepicker/scss",
+  # Only used by showcase mode, which py-shiny doesn't have
+  "highlight",
+  "shiny-showcase.css",
+  "shiny-showcase.js",
+  "shiny-showcase.js.map",
   "ionrangeslider/js/ion.rangeSlider.js",
   "ionrangeslider/scss",
   "jquery/jquery-3.6.0.js",
+  "jqueryui/index.html",
   "jqueryui/jquery-ui.css",
   "jqueryui/jquery-ui.js",
   "jqueryui/jquery-ui.structure.css",
@@ -145,7 +153,9 @@ delete_from_www_shared(
   "jqueryui/jquery-ui.theme.css",
   "jqueryui/jquery-ui.theme.min.css",
   "selectize/accessibility/js/selectize-plugin-a11y.js", # TODO: keep this one?
-  "selectize/js/selectize.js"
+  "selectize/js/selectize.js",
+  "shiny.js",
+  "shiny.js.map"
 )
 cli::cli_progress_done()
 
@@ -189,3 +199,14 @@ write_python_preset_choices(VERSION_BOOTSTRAP, PRESETS, BUNDLED_PRESETS)
 write_versions_py(bootstrap = VERSION_BOOTSTRAP, requirejs = VERSION_REQUIREJS)
 write_spinners_py(WWW_SHARED)
 write_code_editor_bundle_py(WWW_SHARED)
+
+# Check HTML dependency files ---------------------------------------------------------
+cli::cli_h2("Check that HTML dependency files exist")
+withr::with_dir(.root, {
+  status <- system2("uv", c("run", "python", "scripts/check_html_deps.py"))
+})
+if (status != 0) {
+  cli::cli_abort(
+    "An HTML dependency points to a file that no longer exists. See the list above."
+  )
+}

@@ -10,7 +10,7 @@ ABC, `AppSession`, `SessionProxy`, `Inputs`/`Outputs`) see the "Session
 Hierarchy" section of `memory-bank/architecture.md`; this doc covers the wire
 protocol and the order things happen in.
 
-The client is R Shiny's `shiny.js`, vendored into `shiny/www/shared/shiny.js`
+The client is R Shiny's `shiny.js`, vendored as `shiny/www/shared/shiny.min.js`
 (see `memory-bank/assets.md`). The server speaks *that* protocol, so message
 shapes are fixed by R Shiny. py-shiny's own TypeScript in `js/` (e.g.
 `js/data-frame/request.ts`, which wraps `Shiny.shinyapp.makeRequest`) only

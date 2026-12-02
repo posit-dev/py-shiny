@@ -1,3 +1,6 @@
+import re
+
+import pytest
 from playwright.sync_api import Page
 
 from shiny.playwright import controller
@@ -27,6 +30,13 @@ def test_checkbox_group_kitchen(page: Page, local_app: ShinyAppProc) -> None:
     inline.set(["Option D", "Option A"])
     inline.expect_selected(["Option A", "Option D"])
     inline_txt.expect_value("('Option A', 'Option D')")
+    # Values must be listed in choices order; the error says so
+    with pytest.raises(AssertionError, match="in a different order"):
+        inline.expect_selected(["Option D", "Option A"], timeout=500)
+    # Patterns are not checked for order; the usual error is raised
+    with pytest.raises(AssertionError) as exc_info:
+        inline.expect_selected([re.compile("D$"), "Option A"], timeout=500)
+    assert "in a different order" not in str(exc_info.value)
 
     dict_values = controller.InputCheckboxGroup(page, "dict_values")
     dict_values.expect_selected([])

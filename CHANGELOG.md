@@ -21,19 +21,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Python 3.15 is now supported and tested in CI (#2519).
 
+* Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves: its own, those of other packages' components (such as `shinychat`), and those in App provided `static_assets` folders. Files are compressed as they stream from disk, so large files don't use extra memory. Pages and session messages are not compressed. (#2636)
+
 * Added `reactive.debounce()` and `reactive.throttle()`, decorators that slow down how often a reactive function invalidates its readers. They go below `@reactive.calc`; effects and outputs read the debounced calc instead (an effect reacts to it with `@reactive.event()`). To limit an existing calc or input, call them directly, as in `reactive.debounce(input.text, 0.5)`, which returns a calc. `debounce` waits until the changes stop for a set time; `throttle` lets a change through at most once per time window. Use them when a value changes often (typing, slider drags, plot hover) and the work that reads it is slow. Under OpenTelemetry, the calc above them records its span as `reactive.calc debounce <name>` or `reactive.calc throttle <name>`; the reactives behind them record none. (#564)
 
 ### Bug fixes and minor improvements
+
+* The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file. (#2637)
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
 
 * Registering a bookmark callback on a destroyed module session now warns and skips the registration. If the callback is still needed, register it from a new module session (#2628).
 
+* Fixed a browser error in the `js-output` package template when its render function returns `None`. The output is now empty (#2629).
+
 * Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
+
+* Restoring a bookmark containing `ui.input_selectize()` now preserves the available choices and restores only the selection. Previously, single selections and empty multi-selections saved as `null` caused an error, while multi-selections replaced the available choices with the saved values (#2609).
+
+* Shiny pages now load the minified `shiny.min.js` instead of `shiny.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source through the bundled source map. (Thanks, @rvben!) (#2620)
+
+* `ui.update_selectize(server=True)` now selects the bookmarked value when a bookmark is restored and `selected=` is not given, if that value is one of the new `choices`. This only applies during the session's first reactive flush. Before, it selected the first choice, so a selectize input that gets its choices from the server lost its saved selection (#2630).
 
 * Lowered the minimum `orjson` version from 3.10.7 to 3.10.2. Shiny uses only `orjson.dumps()`, `orjson.loads()`, and `OPT_SORT_KEYS`, which all predate 3.10, and 3.10.2 fixes a crash serializing `str` that 3.10.1 introduced. The lower floor lets Shiny install alongside packages or environments that ship an older `orjson`, such as Pyodide 0.27 (#2594).
 
 * `playwright.controller.NavPanel.click()` now expands a navbar that has collapsed behind its toggler button before clicking the tab, as it already opened a closed dropdown. `ui.page_navbar()` and `ui.navset_bar()` collapse their tabs below 768px wide, so clicking a tab in a narrow window or iframe used to fail (#2597).
+
+* `playwright.controller.InputCheckboxGroup.expect_selected()` (and other similar `expect_*()` methods) requires its values to be listed in the order they appear on the page, such as choices order. When the right values are given in the wrong order, the error message now says so and shows the expected and found values (#2632).
 
 * `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
 
