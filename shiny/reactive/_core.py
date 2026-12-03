@@ -419,11 +419,16 @@ class ReactiveEnvironment:
 
     @contextlib.contextmanager
     def isolate(self) -> Generator[None, None, None]:
-        token = self._current_context.set(Context())
+        ctx = Context()
+        token = self._current_context.set(ctx)
         try:
             yield
         finally:
             self._current_context.reset(token)
+            # Nothing re-runs for this context, so end it with the block. Otherwise it
+            # stays registered on every value read in the block until that value next
+            # changes, and that change is what runs its on_invalidate() callbacks.
+            ctx.invalidate()
 
 
 _reactive_environment = ReactiveEnvironment()
