@@ -16,12 +16,12 @@ load_dotenv()
 
 models = {
     "claude": [
-        "claude-sonnet-4-6",
-        "claude-opus-4-6",
-        "claude-haiku-4-5",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-haiku-5-5",
     ],
-    "openai": ["gpt-4o-mini", "gpt-4o"],
-    "google": ["gemini-2.0-flash"],
+    "openai": ["gpt-6.1-terra", "gpt-6.1-sol"],
+    "google": ["gemini-3.7-flash"],
 }
 
 model_choices: dict[str, dict[str, str]] = {}
@@ -43,7 +43,6 @@ with ui.sidebar(position="right"):
         choices=["Chuck Norris", "Darth Vader", "Yoda", "Gandalf", "Sherlock Holmes"],
     )
     ui.input_switch("stream", "Stream", value=True)
-    ui.input_slider("temperature", "Temperature", min=0, max=2, step=0.1, value=1)
     ui.input_slider("max_tokens", "Max Tokens", min=1, max=4096, step=1, value=100)
     ui.input_action_button("clear", "Clear chat")
 
@@ -71,32 +70,21 @@ def get_model():
     else:
         raise ValueError(f"Invalid model: {input.model()}")
 
+    # set_model_params() maps max_tokens to each provider's own request field.
+    # There is no temperature control: current Claude and OpenAI reasoning
+    # models reject non-default sampling parameters.
+    chat_client.set_model_params(max_tokens=input.max_tokens())
+
     return chat_client
-
-
-@reactive.calc
-def chat_params():
-    if input.model() in models["google"]:
-        return {
-            "generation_config": {
-                "temperature": input.temperature(),
-                "max_output_tokens": input.max_tokens(),
-            }
-        }
-    else:
-        return {
-            "temperature": input.temperature(),
-            "max_tokens": input.max_tokens(),
-        }
 
 
 @chat.on_user_submit
 async def handle_user_input(user_input: str):
     if input.stream():
-        response = get_model().stream(user_input, kwargs=chat_params())
+        response = get_model().stream(user_input)
         await chat.append_message_stream(response)
     else:
-        response = get_model().chat(user_input, echo="none", kwargs=chat_params())
+        response = get_model().chat(user_input, echo="none")
         await chat.append_message(response)
 
 
