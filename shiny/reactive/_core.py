@@ -425,9 +425,11 @@ class ReactiveEnvironment:
             yield
         finally:
             self._current_context.reset(token)
-            # Nothing re-runs for this context, so end it with the block. Otherwise it
-            # stays registered on every value read in the block until that value next
-            # changes, and that change is what runs its on_invalidate() callbacks.
+            # Invalidate the context so it stops being a dependent of the values read
+            # inside `with isolate():`, and its on_invalidate() callbacks run now.
+            # Otherwise nothing invalidates it until one of those values changes, so a
+            # value that rarely changes collects one context per isolated read (e.g.,
+            # reactive.poll() leaks memory on every poll).
             ctx.invalidate()
 
 

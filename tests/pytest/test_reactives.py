@@ -382,8 +382,7 @@ async def test_isolate_prevents_dependency():
 
 @pytest.mark.asyncio
 async def test_isolate_invalidates_its_context_on_exit():
-    # As in R, the context that isolate() creates ends with the block, so anything
-    # registered on it is cleaned up then, not whenever a value it read next changes.
+    # Matches R's isolate()
     v = Value(1)
     invalidated: List[str] = []
 
@@ -395,7 +394,7 @@ async def test_isolate_invalidates_its_context_on_exit():
         assert invalidated == []
     assert invalidated == ["read"]
 
-    # Also for a block that reads nothing, and for one that raises
+    # Also for a `with isolate():` body that reads nothing, and for one that raises
     with isolate():
         reactive_core.get_current_context().on_invalidate(
             lambda: invalidated.append("no read")
@@ -431,8 +430,7 @@ async def test_isolate_leaves_nothing_registered_on_what_it_reads():
 
 @pytest.mark.asyncio
 async def test_event_leaves_nothing_registered_on_what_it_reads():
-    # @event runs its function in isolate(), so each run used to leave a context
-    # registered on every value the function read, until that value next changed.
+    # @event runs its function in isolate(), so every @event effect depends on this
     trigger = Value(0)
     v = Value(1)
 
