@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
+* Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). More generally, reads inside `reactive.isolate()` (which `@reactive.event` also uses) no longer stay registered on the values they read, and `on_invalidate()` callbacks registered inside the block now run when it exits, instead of whenever a value it read next changes, or never. (#2641)
+
 * The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file. (#2637)
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
