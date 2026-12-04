@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny pages now load the minified `shiny.min.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source. (Thanks, @rvben!) (#2620)
 
+* `brushed_points()` and `near_points()` now filter rows by the `panelvar1` and `panelvar2` columns when they are passed as arguments. Before, the panel filter only ran when the panel variables were inferred from the brush or click mapping, so passing them returned matching rows from every panel.
+
 * The `shiny` package is about 100 files and 1.8 MB smaller, which speeds up deploys to platforms that pay a cost per file (#2635, #2637).
 
 * Shiny can now be installed alongside `orjson` 3.10.2 or later (previously 3.10.7), such as in Pyodide 0.27 (#2594).
