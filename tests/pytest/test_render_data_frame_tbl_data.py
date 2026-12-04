@@ -19,6 +19,7 @@ import pytest
 
 from shiny._namespaces import Root
 from shiny.module import ResolvedId
+from shiny.render import DataGrid, DataTable
 from shiny.render._data_frame_utils._html import (
     maybe_as_cell_html,
     ui_must_be_processed,
@@ -406,6 +407,17 @@ def test_serialize_frame_rows_stay_encoded():
 
     assert isinstance(res["data"], orjson.Fragment)
     assert orjson.dumps(res["data"]) == b'[[1,"x"],[2,"y"]]'
+
+
+@pytest.mark.parametrize("cls", [DataGrid, DataTable])
+def test_to_payload_rows_are_encoded_json(
+    cls: type[DataGrid[pd.DataFrame]] | type[DataTable[pd.DataFrame]],
+):
+    with session_context(test_session):
+        payload = cls(pd.DataFrame({"a": [1, 2]})).to_payload()
+
+    assert isinstance(payload["data"], orjson.Fragment)
+    assert orjson.loads(orjson.dumps(payload["data"])) == [[1], [2]]
 
 
 def test_serialize_frame_numeric_column_names():
