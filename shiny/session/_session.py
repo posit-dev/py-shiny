@@ -1683,7 +1683,7 @@ class AppSession(Session):
                         )
                         if preprocess is not None:
                             try:
-                                val = await preprocess(val)
+                                val = await preprocess(decode_fragments(val))
                             except Exception as e:
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
@@ -2406,15 +2406,39 @@ def encode_message(message: dict[str, object]) -> str:
     JSON-encode a message for the client.
 
     `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
-    (JSON that is already encoded) as they are. It rejects some values that `json`
-    accepts (non-`str` dict keys, integers beyond 64 bits, `float` subclasses such as
-    `numpy.float64`, named tuples, lone surrogates), so those messages fall back to
-    `json`.
+    (JSON that is already encoded) as they are.
+    """
+    return encode_value(message).decode()
+
+
+def encode_value(value: object) -> bytes:
+    """
+    JSON-encode `value` with `orjson`, falling back to `json` only for the values that
+    `orjson` rejects.
+
+    `orjson` rejects some values that `json` accepts (dict keys that are not exactly
+    `str`, such as output ids, which are `ResolvedId`; integers beyond 64 bits; `float`
+    subclasses such as `numpy.float64`; named tuples; lone surrogates). When it does,
+    each item of a `dict`, `list`, or `tuple` is encoded on its own, so one rejected
+    value doesn't send its siblings (such as a data frame's rows, or a `NaN` that
+    `orjson` turns into `null`) through `json` too.
     """
     try:
-        return orjson.dumps(message).decode()
+        return orjson.dumps(value)
     except orjson.JSONEncodeError:
-        return json.dumps(message, default=decode_fragment)
+        pass
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value)
+        if all(isinstance(key, str) for key in items):
+            return orjson.dumps(
+                {str(key): orjson.Fragment(encode_value(v)) for key, v in items.items()}
+            )
+        encoded = {key: orjson.Fragment(encode_value(v)) for key, v in items.items()}
+        return json.dumps(encoded, default=decode_fragment).encode()
+    if isinstance(value, (list, tuple)):
+        seq = cast("list[object] | tuple[object, ...]", value)
+        return orjson.dumps([orjson.Fragment(encode_value(v)) for v in seq])
+    return json.dumps(value, default=decode_fragment).encode()
 
 
 def decode_fragment(value: object) -> object:
@@ -2425,6 +2449,22 @@ def decode_fragment(value: object) -> object:
     if isinstance(value, orjson.Fragment):
         return orjson.loads(orjson.dumps(value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def decode_fragments(value: object) -> object:
+    """
+    Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
+    the Python objects it encodes, for code that needs to read them (e.g. a data frame's
+    rows given to a `snapshot_preprocess()` function).
+    """
+    if isinstance(value, orjson.Fragment):
+        return orjson.loads(orjson.dumps(value))
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value)
+        return {key: decode_fragments(v) for key, v in items.items()}
+    if isinstance(value, list):
+        return [decode_fragments(v) for v in cast("list[object]", value)]
+    return value
 
 
 # ======================================================================================

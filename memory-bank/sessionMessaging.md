@@ -296,11 +296,14 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Two JSON encoders.** `encode_message()` tries `orjson` first: `NaN` and
   `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
   encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
-  rows) is embedded as it is. Values `orjson` rejects but stdlib `json` accepts
-  (non-`str` dict keys, ints beyond 64 bits, `float` subclasses such as
-  `numpy.float64`, named tuples, lone surrogates) send the whole message through
-  `json.dumps`, where `NaN` is still emitted as a bare `NaN` that the browser
-  can't parse. Don't hand a `Fragment` to anything but `encode_message()` or
+  rows) is embedded as it is. When `orjson` rejects a value that stdlib `json`
+  accepts (non-`str` dict keys, ints beyond 64 bits, `float` subclasses such as
+  `numpy.float64`, named tuples, lone surrogates), `encode_value()` encodes each
+  item of the enclosing `dict`/`list` on its own, so only the smallest value that
+  holds the rejected one goes through `json.dumps`. There a `numpy.float64("nan")`
+  is still emitted as a bare `NaN` that the browser can't parse. Code that reads
+  a value with a `Fragment` in it (e.g. a `snapshot_preprocess()` function) gets
+  it through `decode_fragments()`. Don't hand a `Fragment` to anything but `encode_message()` or
   `orjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and errors end up in the

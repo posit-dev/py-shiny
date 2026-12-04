@@ -1,7 +1,11 @@
 """Tests for `shiny.Session`."""
 
 import asyncio
+import dataclasses
+import datetime
+import enum
 import json
+import uuid
 from typing import NamedTuple
 
 import numpy as np
@@ -10,8 +14,10 @@ import pytest
 
 from shiny import App, Inputs, Outputs, Session, module, ui
 from shiny._connection import MockConnection
+from shiny._namespaces import ResolvedId
 from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
+from shiny.session import _session as session_module
 from shiny.types import SilentException
 
 
@@ -146,6 +152,101 @@ async def test_send_message_pre_encoded_json_beside_stdlib_only_value():
     assert strict_json_loads(text) == {
         "values": {"df": [[1]], "n": 1180591620717411303424}
     }
+
+
+@pytest.mark.asyncio
+async def test_send_message_stdlib_only_value_falls_back_alone(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # The rows must not be decoded and encoded again, and the `NaN` beside the
+    # `numpy.float64` must still become `null`
+    decoded: list[object] = []
+    decode_fragment = session_module.decode_fragment
+
+    def recording_decode_fragment(value: object) -> object:
+        decoded.append(value)
+        return decode_fragment(value)
+
+    monkeypatch.setattr(session_module, "decode_fragment", recording_decode_fragment)
+    text = await sent_text(
+        {
+            "values": {"df": {"data": orjson.Fragment(b"[[1]]")}, "nan": float("nan")},
+            "inputMessages": [{"id": "s", "message": {"value": np.float64(1.5)}}],
+        }
+    )
+
+    assert strict_json_loads(text) == {
+        "values": {"df": {"data": [[1]]}, "nan": None},
+        "inputMessages": [{"id": "s", "message": {"value": 1.5}}],
+    }
+    assert decoded == []
+
+
+@pytest.mark.asyncio
+async def test_send_message_output_ids_keep_the_orjson_encoder(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Output ids are `ResolvedId`, a `str` subclass that `orjson` rejects as a key
+    decoded: list[object] = []
+    decode_fragment = session_module.decode_fragment
+
+    def recording_decode_fragment(value: object) -> object:
+        decoded.append(value)
+        return decode_fragment(value)
+
+    monkeypatch.setattr(session_module, "decode_fragment", recording_decode_fragment)
+    text = await sent_text(
+        {
+            "values": {
+                ResolvedId("df"): {"data": orjson.Fragment(b"[[1]]")},
+                ResolvedId("nan"): float("nan"),
+            }
+        }
+    )
+
+    assert strict_json_loads(text) == {"values": {"df": {"data": [[1]]}, "nan": None}}
+    assert decoded == []
+
+
+@pytest.mark.asyncio
+async def test_send_message_non_str_keys_beside_nan():
+    text = await sent_text({"custom": {"x": {1: float("nan")}}})
+
+    assert strict_json_loads(text) == {"custom": {"x": {"1": None}}}
+
+
+class Color(enum.Enum):
+    RED = "red"
+
+
+@dataclasses.dataclass
+class Size:
+    w: int
+
+
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        (datetime.datetime(2026, 1, 2, 3, 4, 5), "2026-01-02T03:04:05"),
+        (datetime.date(2026, 1, 2), "2026-01-02"),
+        (datetime.time(3, 4, 5), "03:04:05"),
+        (
+            uuid.UUID("12345678-1234-5678-1234-567812345678"),
+            "12345678-1234-5678-1234-567812345678",
+        ),
+        (Color.RED, "red"),
+        (Size(3), {"w": 3}),
+    ],
+    ids=["datetime", "date", "time", "uuid", "enum", "dataclass"],
+)
+@pytest.mark.asyncio
+async def test_send_message_encodes_values_the_stdlib_encoder_rejects(
+    value: object, want: object
+):
+    # The stdlib encoder raised `TypeError` for these
+    text = await sent_text({"custom": {"x": value}})
+
+    assert strict_json_loads(text) == {"custom": {"x": want}}
 
 
 class RecordingConnection(MockConnection):
