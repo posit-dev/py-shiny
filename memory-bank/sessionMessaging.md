@@ -300,8 +300,10 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   accepts (non-`str` dict keys, ints beyond 64 bits, `float` subclasses such as
   `numpy.float64`, named tuples, lone surrogates), `encode_value()` encodes each
   item of the enclosing `dict`/`list` on its own, so only the smallest value that
-  holds the rejected one goes through `json.dumps`. There a `numpy.float64("nan")`
-  is still emitted as a bare `NaN` that the browser can't parse. Code that reads
+  holds the rejected one goes through `json.dumps` (a `float` subclass is turned
+  into a `float` and stays on `orjson`, so its `NaN` becomes `null`). Output ids
+  are `ResolvedId`, a `str` subclass `orjson` rejects as a key, so
+  `_send_queued_outputs()` turns them into plain `str` keys. Code that reads
   a value with a `Fragment` in it (e.g. a `snapshot_preprocess()` function) gets
   it through `decode_fragments()`. Don't hand a `Fragment` to anything but `encode_message()` or
   `orjson.dumps()`.

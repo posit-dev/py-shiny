@@ -118,19 +118,29 @@ class Point(NamedTuple):
     y: int
 
 
+class StrColor(str, enum.Enum):
+    RED = "red"
+
+
 @pytest.mark.parametrize(
     ("value", "want"),
     [
         ({1: "a"}, {"1": "a"}),
+        ({StrColor.RED: 1}, {"red": 1}),
         (2**70, 1180591620717411303424),
         (np.float64(1.5), 1.5),
+        (np.float64("nan"), None),
+        (np.float64("-inf"), None),
         (Point(1, 2), [1, 2]),
         ("\ud800", "\ud800"),
     ],
     ids=[
         "non-str key",
+        "str enum key",
         "int beyond 64 bits",
         "float subclass",
+        "float subclass nan",
+        "float subclass infinity",
         "namedtuple",
         "lone surrogate",
     ],
@@ -206,6 +216,37 @@ async def test_send_message_output_ids_keep_the_orjson_encoder(
 
     assert strict_json_loads(text) == {"values": {"df": {"data": [[1]]}, "nan": None}}
     assert decoded == []
+
+
+@pytest.mark.asyncio
+async def test_queued_outputs_are_encoded_in_one_pass(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Output ids are `ResolvedId`; as keys, `orjson` would reject them and the
+    # message would be encoded again item by item
+    calls: list[object] = []
+    encode_value = session_module.encode_value
+
+    def counting_encode_value(value: object) -> bytes:
+        calls.append(value)
+        return encode_value(value)
+
+    monkeypatch.setattr(session_module, "encode_value", counting_encode_value)
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    omq = sess._outbound_message_queues
+    omq.set_value(ResolvedId("out"), 1)
+    omq.set_error(ResolvedId("bad"), {"message": "boom"})
+
+    await sess._send_queued_outputs()
+
+    assert len(calls) == 1
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {
+        "values": {"out": 1},
+        "inputMessages": [],
+        "errors": {"bad": {"message": "boom"}},
+    }
 
 
 @pytest.mark.asyncio

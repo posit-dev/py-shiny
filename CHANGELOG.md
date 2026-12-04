@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
 
-* A `float` that is `NaN` or infinite is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error. NumPy floats (such as `numpy.float64("nan")`) are not covered by this fix (#2614).
+* A `float` (including a `numpy.float64`) that is `NaN` or infinite is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error (#2614).
 
 * `session.send_custom_message()` and other messages to the browser now accept `datetime`, `date`, `time`, `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings (#2614).
 

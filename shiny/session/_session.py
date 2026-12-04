@@ -1898,11 +1898,12 @@ class AppSession(Session):
         # `req(False, cancel_output=True)`).
         if self._cycle_ended or not omq.is_empty():
             # Take the queued values before awaiting the send, so a value
-            # written during the send stays queued for the next message.
+            # written during the send stays queued for the next message. Output ids
+            # are `ResolvedId`, which `orjson` rejects as keys, so make them `str`.
             message: dict[str, object] = {
-                "values": dict(omq.values),
+                "values": {str.__str__(k): v for k, v in omq.values.items()},
                 "inputMessages": list(omq.input_messages),
-                "errors": dict(omq.errors),
+                "errors": {str.__str__(k): v for k, v in omq.errors.items()},
             }
             omq.reset()
             self._cycle_ended = False
@@ -2417,11 +2418,11 @@ def encode_value(value: object) -> bytes:
     `orjson` rejects.
 
     `orjson` rejects some values that `json` accepts (dict keys that are not exactly
-    `str`, such as output ids, which are `ResolvedId`; integers beyond 64 bits; `float`
-    subclasses such as `numpy.float64`; named tuples; lone surrogates). When it does,
-    each item of a `dict`, `list`, or `tuple` is encoded on its own, so one rejected
-    value doesn't send its siblings (such as a data frame's rows, or a `NaN` that
-    `orjson` turns into `null`) through `json` too.
+    `str`, such as a `ResolvedId`; integers beyond 64 bits; `float` subclasses such as
+    `numpy.float64`; named tuples; lone surrogates). When it does, each item of a
+    `dict`, `list`, or `tuple` is encoded on its own, so one rejected value doesn't send
+    its siblings (such as a data frame's rows, or a `NaN` that `orjson` turns into
+    `null`) through `json` too.
     """
     try:
         return orjson.dumps(value)
@@ -2430,14 +2431,21 @@ def encode_value(value: object) -> bytes:
     if isinstance(value, dict):
         items = cast("dict[object, object]", value)
         if all(isinstance(key, str) for key in items):
+            # `str.__str__()`, unlike `str()`, gives a `str` enum member's value
             return orjson.dumps(
-                {str(key): orjson.Fragment(encode_value(v)) for key, v in items.items()}
+                {
+                    str.__str__(cast(str, key)): orjson.Fragment(encode_value(v))
+                    for key, v in items.items()
+                }
             )
         encoded = {key: orjson.Fragment(encode_value(v)) for key, v in items.items()}
         return json.dumps(encoded, default=decode_fragment).encode()
     if isinstance(value, (list, tuple)):
         seq = cast("list[object] | tuple[object, ...]", value)
         return orjson.dumps([orjson.Fragment(encode_value(v)) for v in seq])
+    if isinstance(value, float):
+        # A `float` subclass: `orjson` sends `NaN` and infinities as `null`
+        return orjson.dumps(float(value))
     return json.dumps(value, default=decode_fragment).encode()
 
 
