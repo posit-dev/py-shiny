@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
-* `brushed_points()` and `near_points()` now filter rows by the `panelvar1` and `panelvar2` columns when they are passed as arguments. Before, the panel filter only ran when the panel variables were inferred from the brush or click mapping, so passing them returned matching rows from every panel.
+* `brushed_points()` and `near_points()` now filter rows by the `panelvar1` and `panelvar2` columns when they are passed as arguments. Before, the panel filter only ran when the panel variables were inferred from the brush or click mapping, so passing them returned matching rows from every panel. (#2643)
 
 * The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file. (#2637)
 
