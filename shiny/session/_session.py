@@ -2418,45 +2418,55 @@ def encode_value(value: object) -> bytes:
     `orjson` rejects.
 
     `orjson` rejects some values that `json` accepts (dict keys that are not exactly
-    `str`, such as a `ResolvedId`; integers beyond 64 bits; `float` subclasses such as
-    `numpy.float64`; named tuples; lone surrogates). When it does, each item of a
-    `dict`, `list`, or `tuple` is encoded on its own, so one rejected value doesn't send
-    its siblings (such as a data frame's rows, or a `NaN` that `orjson` turns into
-    `null`) through `json` too.
+    `str`, such as a `ResolvedId`; integers beyond 64 bits; lone surrogates). When it
+    does, each item of a `dict`, `list`, or `tuple` is encoded on its own, so one
+    rejected value doesn't send its siblings (such as a data frame's rows, or a `NaN`
+    that `orjson` turns into `null`) through `json` too.
     """
     try:
-        return orjson.dumps(value)
+        return orjson.dumps(value, default=orjson_default)
     except orjson.JSONEncodeError:
         pass
     if isinstance(value, dict):
         items = cast("dict[object, object]", value)
-        if all(isinstance(key, str) for key in items):
-            # `str.__str__()`, unlike `str()`, gives a `str` enum member's value
-            return orjson.dumps(
-                {
-                    str.__str__(cast(str, key)): orjson.Fragment(encode_value(v))
-                    for key, v in items.items()
-                }
-            )
-        encoded = {key: orjson.Fragment(encode_value(v)) for key, v in items.items()}
-        return json.dumps(encoded, default=decode_fragment).encode()
+        return orjson.dumps(
+            {
+                json_key(key): orjson.Fragment(encode_value(v))
+                for key, v in items.items()
+            }
+        )
     if isinstance(value, (list, tuple)):
         seq = cast("list[object] | tuple[object, ...]", value)
         return orjson.dumps([orjson.Fragment(encode_value(v)) for v in seq])
+    return json.dumps(value).encode()
+
+
+def orjson_default(value: object) -> object:
+    """
+    `orjson.dumps(default=)` hook for the `float` and `tuple` subclasses (such as
+    `numpy.float64` and named tuples) that `orjson` rejects but `json` accepts.
+    """
     if isinstance(value, float):
-        # A `float` subclass: `orjson` sends `NaN` and infinities as `null`
-        return orjson.dumps(float(value))
-    return json.dumps(value, default=decode_fragment).encode()
-
-
-def decode_fragment(value: object) -> object:
-    """
-    `json.dumps(default=)` hook for `orjson.Fragment`, whose contents only `orjson` can
-    read back.
-    """
-    if isinstance(value, orjson.Fragment):
-        return orjson.loads(orjson.dumps(value))
+        # `orjson` sends `NaN` and infinities as `null`
+        return float(value)
+    if isinstance(value, tuple):
+        return list(cast("tuple[object, ...]", value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def json_key(key: object) -> str:
+    """
+    The JSON object key `json.dumps()` writes for the dict key `key`.
+    """
+    if isinstance(key, str):
+        # `str.__str__()`, unlike `str()`, gives a `str` enum member's value
+        return str.__str__(key)
+    if key is None or isinstance(key, (int, float)):
+        # `json.dumps()` turns `True`, `None`, and `1.5` into `true`, `null`, and `1.5`
+        return json.dumps(key)
+    raise TypeError(
+        f"keys must be str, int, float, bool or None, not {type(key).__name__}"
+    )
 
 
 def decode_fragments(value: object) -> object:

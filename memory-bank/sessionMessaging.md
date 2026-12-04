@@ -296,17 +296,19 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Two JSON encoders.** `encode_message()` tries `orjson` first: `NaN` and
   `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
   encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
-  rows) is embedded as it is. When `orjson` rejects a value that stdlib `json`
-  accepts (non-`str` dict keys, ints beyond 64 bits, `float` subclasses such as
-  `numpy.float64`, named tuples, lone surrogates), `encode_value()` encodes each
-  item of the enclosing `dict`/`list` on its own, so only the smallest value that
-  holds the rejected one goes through `json.dumps` (a `float` subclass is turned
-  into a `float` and stays on `orjson`, so its `NaN` becomes `null`). Output ids
-  are `ResolvedId`, a `str` subclass `orjson` rejects as a key, so
-  `_send_queued_outputs()` turns them into plain `str` keys. Code that reads
-  a value with a `Fragment` in it (e.g. a `snapshot_preprocess()` function) gets
-  it through `decode_fragments()`. Don't hand a `Fragment` to anything but `encode_message()` or
-  `orjson.dumps()`.
+  rows) is embedded as it is. `float` and `tuple` subclasses (`numpy.float64`,
+  named tuples) go through the `orjson_default()` hook, so a `numpy.float64`
+  `NaN` also becomes `null`. When `orjson` still rejects something (dict keys
+  that are not exactly `str`, ints beyond 64 bits, lone surrogates),
+  `encode_value()` encodes each item of the enclosing `dict`/`list` on its own
+  and turns the keys into `str` as `json` would (`json_key()`). Only the
+  smallest rejected value goes through `json.dumps`, and a `Fragment` never does.
+  Output ids are `ResolvedId`, a `str` subclass `orjson` rejects as a key, so
+  `_send_queued_outputs()` turns them into plain `str` keys to keep the whole
+  message to one `orjson` call. Code that reads a value with a `Fragment` in it
+  (e.g. a `snapshot_preprocess()` function) gets it through
+  `decode_fragments()`. Don't hand a `Fragment` to anything but
+  `encode_message()` or `orjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and errors end up in the
   ignored future, not raised at the call site.
