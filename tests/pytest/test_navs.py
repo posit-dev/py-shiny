@@ -420,3 +420,11 @@ def test_navset_card_none_sizes(kind: str) -> None:
     card = constructor(height=None, min_height=None, max_height=None)
     outer = TagList(card).render()["html"].split(">", 1)[0]
     assert "height:" not in outer
+
+
+@pytest.mark.parametrize("kind", ["tab", "pill", "underline"])
+def test_navset_card_attrs_do_not_collide_with_internal_args(kind: str) -> None:
+    constructor = getattr(ui, f"navset_card_{kind}")
+    card = constructor(ul_class="custom-ul")
+    outer = TagList(card).render()["html"].split(">", 1)[0]
+    assert 'ul-class="custom-ul"' in outer

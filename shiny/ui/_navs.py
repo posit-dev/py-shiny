@@ -665,7 +665,7 @@ class NavSetCard(NavSet):
         min_height: Optional[CssUnit] = None,
         fill: bool = True,
         class_: Optional[str] = None,
-        **kwargs: TagAttrValue,
+        attrs: Optional[TagAttrs] = None,
     ) -> None:
         super().__init__(
             *args,
@@ -683,7 +683,7 @@ class NavSetCard(NavSet):
         self.min_height = min_height
         self.fill = fill
         self.class_ = class_
-        self.kwargs = kwargs
+        self.attrs = attrs if attrs is not None else {}
         self.placement = placement
 
     def layout(self, nav: Tag, content: Tag) -> Tag:
@@ -714,13 +714,13 @@ class NavSetCard(NavSet):
             card_header(*nav_items) if self.placement == "above" else None,
             *contents,
             card_footer(*nav_items) if self.placement == "below" else None,
+            self.attrs,
             full_screen=self.full_screen,
             height=self.height,
             max_height=self.max_height,
             min_height=self.min_height,
             fill=self.fill,
             class_=self.class_,
-            **self.kwargs,
         )
 
 
@@ -807,7 +807,7 @@ def navset_card_tab(
         min_height=min_height,
         fill=fill,
         class_=class_,
-        **kwargs,
+        attrs=kwargs,
     )
 
 
@@ -897,7 +897,7 @@ def navset_card_pill(
         min_height=min_height,
         fill=fill,
         class_=class_,
-        **kwargs,
+        attrs=kwargs,
     )
 
 
@@ -987,7 +987,7 @@ def navset_card_underline(
         min_height=min_height,
         fill=fill,
         class_=class_,
-        **kwargs,
+        attrs=kwargs,
     )
 
 
