@@ -5,8 +5,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from shiny import render, ui
 from shiny.express import output_args
 from shiny.express import ui as xui
@@ -64,13 +62,17 @@ def test_render_output_controls():
         == ui.output_code("code1", placeholder=False).get_html_string()
     )
 
-    @output_args(width=100)
+    @output_args(placeholder=False, class_="my-code")
     @render.code
     def code2():
         return "text"
 
-    with pytest.raises(TypeError, match="width"):
-        code2.tagify()
+    assert (
+        ui.TagList(code2.tagify()).get_html_string()
+        == ui.output_code(
+            "code2", placeholder=False, class_="my-code"
+        ).get_html_string()
+    )
 
     @render.download_button
     def dl_btn():

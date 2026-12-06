@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
+* `ui.output_text()`, `ui.output_code()`, `ui.output_plot()`, `ui.output_image()`, and `ui.output_data_frame()` now accept HTML attributes as keyword arguments (e.g. `class_="my-class"`) and apply them to the output container, like `ui.output_ui()` and `ui.output_table()` already did. In Express, the same attributes can be given to `@render.text`, `@render.code`, `@render.plot`, `@render.image`, and `@render.data_frame` with `@output_args()` (#525).
+
 * The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file. (#2637)
 
 * Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
