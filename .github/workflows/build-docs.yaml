@@ -36,12 +36,7 @@ jobs:
       # =====================================================
       # API docs
       # =====================================================
-      - name: Install Quarto
-        if: github.event_name != 'workflow_dispatch' || inputs.build_only_shinylive != true
-        uses: quarto-dev/quarto-actions/setup@v2
-        with:
-          version: 1.4.549
-
+      # Quarto 2 (`q2`) comes from the `quarto2` package in the `doc` extra.
       - name: Install dependencies
         if: github.event_name != 'workflow_dispatch' || inputs.build_only_shinylive != true
         run: |

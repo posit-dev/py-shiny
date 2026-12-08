@@ -10,6 +10,15 @@ end
 
 local inventory = {}
 
+-- `quarto.utils.dump` is not available in Quarto 2.
+local function dump(value)
+    if quarto.utils.dump ~= nil then
+        quarto.utils.dump(value)
+    else
+        print(quarto.json.encode(value))
+    end
+end
+
 function lookup(search_object)
 
     local results = {}
@@ -45,12 +54,12 @@ function lookup(search_object)
     end
     if #results > 1 then
         print("Found multiple matches for " .. search_object.name)
-        quarto.utils.dump(results)
+        dump(results)
         return nil
     end
     if #results == 0 then
         print("Found no matches for object:")
-        quarto.utils.dump(search_object)
+        dump(search_object)
     end
 
     return nil
@@ -122,13 +131,17 @@ function report_broken_link(link, search_object, replacement)
 end
 
 function Link(link)
+    -- Quarto 1 percent-encodes the backticks of a link target, and Quarto 2
+    -- keeps them as written. Look for the encoded form in both.
+    local target = link.target:gsub("`", "%%60")
+
     -- do not process regular links ----
-    if not link.target:match("%%60") then
+    if not target:match("%%60") then
         return link
     end
 
     -- lookup item ----
-    local search = build_search_object(link.target)
+    local search = build_search_object(target)
     local item = lookup(search)
 
     -- determine replacement, used if no link text specified ----
@@ -166,12 +179,20 @@ return {
         Meta = function(meta)
             local json
             local prefix
+            -- Quarto 1 runs filters from the document's directory, so a path
+            -- built from `quarto.project.offset` finds the project root.
+            -- Quarto 2 does not change directory per document; use the
+            -- absolute project directory there.
+            local root = quarto.project.offset
+            if quarto.version >= "2" then
+                root = quarto.project.directory
+            end
             for k, v in pairs(meta.interlinks.sources) do
-                json = read_json(quarto.project.offset .. "/_inv/" .. k .. "_objects.json")
+                json = read_json(root .. "/_inv/" .. k .. "_objects.json")
                 prefix = pandoc.utils.stringify(v.url)
                 fixup_json(json, prefix)
             end
-            json = read_json(quarto.project.offset .. "/objects.json")
+            json = read_json(root .. "/objects.json")
             if json ~= nil then
                 fixup_json(json, "/")
             end

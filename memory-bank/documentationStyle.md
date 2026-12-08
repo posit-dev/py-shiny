@@ -1,6 +1,6 @@
 ---
 title: "Documentation Style Guide"
-description: "Docstring conventions, the @add_example() workflow, quartodoc registration, and docs build commands. Read before writing or editing public API docstrings or examples."
+description: "Docstring conventions, the Quarto 2 markdown rules that docstrings must follow, the @add_example() workflow, quartodoc registration, and docs build commands. Read before writing or editing public API docstrings or examples, or touching docs/_renderer.py or docs/_extensions/."
 ---
 
 # Documentation Style Guide
@@ -70,6 +70,56 @@ cross-references, see below.)
   :::
   ```
 
+## Quarto 2 markdown rules
+
+The `docs/` site renders with Quarto 2 (`q2`, from the `quarto2` package in the
+`doc` extra). Its markdown parser is stricter than Pandoc: text that Quarto 1
+showed as written can make a page fail to parse, and `q2 render` then skips the
+page. Write docstrings so that they do not depend on the repairs in
+`docs/_renderer.py`:
+
+- Write links as markdown, `[text](url)`. A reST link (`` `text <url>`_ ``)
+  fails to parse.
+- Use fenced code blocks. A 4-space indented code block (including a reST
+  `::` literal block) is not supported.
+- Put literal HTML tags and literal brackets in backticks: `` `<button>` ``,
+  `` `[Experimental]` ``. Bare tags pass through as raw HTML, and bare
+  `[text]` loses its brackets.
+- Close every backtick, quote, `*` and `_`. An unclosed one is a parse error,
+  not literal text.
+- Use a raw docstring (`r"""`) when example code has a `\n` escape. Otherwise
+  the real newline breaks the docstring's indent.
+
+What `docs/_renderer.py` does for Quarto 2 (mostly for docstrings of other
+packages, e.g. htmltools and shinychat, which can't be edited here):
+
+- Parameter tables are written as `::: {.definition-list}` divs, because
+  Quarto 2 does not support Pandoc definition lists (`term` / `:   definition`).
+  **Quarto 1 does not turn this div into a `<dl>`.** The public site
+  (py-shiny-site) builds its API pages from the same `make quartodoc` output,
+  so its Quarto version must match this.
+- `escape_underscores()` for names such as `class_` and `Calc_`,
+  `escape_literal_markup()` for bare brackets and lone underscores,
+  `fence_indented_code_blocks()`, and `repair_docstring_indent()`.
+
+The two vendored Lua filters in `docs/_extensions/` are patched for Quarto 2
+(each change is behind a version or feature check, so Quarto 1 still works):
+
+- `interlinks.lua`: finds the inventories from `quarto.project.directory`
+  (Quarto 2 does not run filters from the page's folder) and accepts link
+  targets whose backticks are not percent-encoded.
+- `shinylive.lua`: Quarto 2 has no `quarto.doc.attach_to_dependency()`, no
+  `serviceworkers`/`meta`/script attributes in `add_html_dependency()`, and no
+  `quarto run`. The Quarto 2 path collects all files, registers one
+  `shinylive` dependency at the end of the page, writes the
+  `<script type="module">` tags and the service worker `<meta>` itself, and
+  copies `shinylive-sw.js` to the site root. When you update either extension
+  from upstream, keep these patches.
+
+`docs/_quarto.yml` limits the Jupyter engine to `{python}` cells
+(`engines: - jupyter: claims: [python]`). Without it, Jupyter takes the
+`{shinylive-python}` blocks and every page with an app goes through a kernel.
+
 ## Input component conventions
 
 Every `input_*()` function documents its server-side value in a
@@ -119,10 +169,15 @@ UI functions generally need entries in both the core and express files.
 ```bash
 make docs           # Build with quartodoc (slow — run at the end; sets SHINY_ADD_EXAMPLES=true)
 make docs-preview   # Build and serve locally
+cd docs && make site  # Render the site with Quarto 2 (`q2 render`), into docs/_site
 ```
 
 A successful `make docs` run is the check that examples resolve, cross-reference
-roles are valid, and quartodoc YAML entries are correct.
+roles are valid, and quartodoc YAML entries are correct. It does not check the
+markdown: only `make site` finds a page that Quarto 2 can't parse. Its last
+line must say that all files rendered, with no `profile-pass skipped` lines
+above it. CI renders the site only on `main` and `docs-**` branches, so push to
+a `docs-**` branch (or run `make site`) to check a docstring change.
 
 ## Full template
 

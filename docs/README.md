@@ -1,11 +1,11 @@
 Shiny for Python API docs
 =========================
 
-This directory contains files to generate Shiny for Python API documentation, using [Quartodoc](https://machow.github.io/quartodoc/get-started/overview.html) and [Quarto](https://quarto.org/).
+This directory contains files to generate Shiny for Python API documentation, using [Quartodoc](https://machow.github.io/quartodoc/get-started/overview.html) and [Quarto 2](https://github.com/quarto-dev/q2).
 
 ## Building the docs
 
-To build the docs, first [download and install Quarto](https://quarto.org/docs/get-started/), and then install the Python dependencies and Quarto extensions:
+To build the docs, install the Python dependencies. They include Quarto 2 (the `q2` command), from the [`quarto2`](https://pypi.org/project/quarto2/) package:
 
 ```bash
 # Install build dependencies

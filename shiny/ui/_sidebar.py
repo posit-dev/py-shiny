@@ -632,7 +632,7 @@ def sidebar(
         :class:`~htmltools.Tag` for the title element, in which case you'll
         likely want to give this element `class = "sidebar-title"`.
     role
-        An `ARIA role <https://www.w3.org/TR/wai-aria-1.2/#role_definitions>`__
+        An [ARIA role](https://www.w3.org/TR/wai-aria-1.2/#role_definitions)
         that describes the sidebar's purpose. The default, `None`, adds no
         landmark. Choose a role based on the content in the sidebar and its
         relationship with your app:

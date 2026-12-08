@@ -200,7 +200,7 @@ quartodoc:
         - ui.insert_accordion_panel
         - ui.remove_accordion_panel
     - title: Rendering outputs
-      desc: "UI (output_*()) and server (render)ing functions for generating content server-side."
+      desc: "UI (output\\_\\*()) and server (render)ing functions for generating content server-side."
       contents:
         - ui.output_plot
         - ui.output_image

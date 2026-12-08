@@ -195,7 +195,7 @@ def expect_not_to_have_style(
 
     See Also
     --------
-    * :func:`shiny.playwright.expect.expect_to_have_style
+    * :func:`shiny.playwright.expect.expect_to_have_style`
     """
     # Not allowed to have any value for the style
     playwright_expect(loc).not_to_have_attribute(

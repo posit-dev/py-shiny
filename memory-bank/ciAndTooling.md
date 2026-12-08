@@ -100,7 +100,8 @@ are built once and never refreshed; `make clean-test` deletes `typings/`.
   (polars, dask, pyarrow, plotly, seaborn, shinywidgets, logfire, ...).
 - `dev`: formatters/linters/type checkers, pre-commit, pandas + pandas-stubs,
   polars, numpy, matplotlib, chatlas.
-- `doc`: quartodoc, griffe `<2.0.0`, shinylive, jupyter.
+- `doc`: quartodoc, griffe `<2.0.0`, shinylive, jupyter, and `quarto2`
+  (Quarto 2, the `q2` command that renders `docs/`; no separate Quarto install).
 - `add-test`: AI test generator deps (inspect-ai, openai, anthropic).
 
 ## pytest configuration
@@ -137,7 +138,7 @@ isort, flake8, or any type checker.
 | Workflow (file) | Triggers | What it does |
 |---|---|---|
 | Run tests (`pytest.yaml`) | PRs, push to `main`/`rc-*`, release published, nightly cron, dispatch | Main suite; jobs below |
-| Build API docs (`build-docs.yaml`) | PRs, push to `main`/`docs-**`, dispatch | PRs: quartodoc only. `main`: + shinylive build, `docs` site, GitHub Pages deploy. `docs-**`: full build, no deploy |
+| Build API docs (`build-docs.yaml`) | PRs, push to `main`/`docs-**`, dispatch | PRs: quartodoc only. `main`: + shinylive build, `docs` site (`q2 render`), GitHub Pages deploy. `docs-**`: full build, no deploy |
 | Run deploy tests (`deploy-tests.yaml`) | push to `main`/`rc-*`/`deploy-**`, dispatch (not PRs) | Deploys apps to a local Posit Connect (`posit-dev/with-connect`, license secret) across 4 shiny/rsconnect source combos; `concurrency` serializes each config |
 | Verify built assets (`verify-js-built.yaml`) | PRs, push to `main`/`rc-*` | `npm ci && npm run build` in `js/`; fails on any diff |
 | Conventional Commits (`verify-conventional-commits.yaml`) | PR opened/edited/sync | Lints the PR title; sticky comment on failure |
