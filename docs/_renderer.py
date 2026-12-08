@@ -186,7 +186,7 @@ class Renderer(MdRenderer):
                 r"^<code>(.*)</code>$", RAW_CODE_TERM, str(term), flags=re.DOTALL
             )
             # The nested bullet's content starts at column 4.
-            definition = indent(str(description), prefix="    ").strip()
+            definition = indent(escape_braces(str(description)), prefix="    ").strip()
             items.append(f"* {term}\n  - {definition}")
         return "::: {.definition-list}\n" + "\n\n".join(items) + "\n:::"
 
@@ -352,6 +352,22 @@ def escape_underscores(s: str) -> str:
     is next to other markup, e.g. `**class_**` or `[Calc_](...)`.
     """
     return s.replace("_", r"\_")
+
+
+def escape_braces(s: str) -> str:
+    """
+    Escape curly braces outside of code spans.
+
+    quartodoc puts a parameter's description on one line. If the description has a code
+    block (e.g. CSS in a reST `.. code-block::`), its braces end up in a paragraph, where
+    Quarto 2 reads `{` as the start of an attribute block and fails to parse the page.
+    """
+    code_span = re.compile(r"((?<!`)(`+)(?!`).+?(?<!`)\2(?!`))", flags=re.DOTALL)
+    parts = code_span.split(s)
+    # `split()` returns [text, span, backticks, text, span, backticks, ...]
+    for i in range(0, len(parts), 3):
+        parts[i] = re.sub(r"(?<!\\)([{}])", r"\\\1", parts[i])
+    return "".join(parts[i] for i in range(len(parts)) if i % 3 != 2)
 
 
 def escape_literal_markup(s: str) -> str:
