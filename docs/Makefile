@@ -72,11 +72,13 @@ quartodoc_build_test: quartodoc_interlinks FORCE
 quartodoc_post: FORCE
 	python _combine_objects_json.py
 
-site: FORCE  ## Build website (quarto render)
-	quarto render
+site: FORCE  ## Build website (q2 render)
+	q2 render
 
-serve: FORCE  ## Build website and serve (quarto preview)
-	quarto preview --port 8080
+# `--static` serves the same output as `q2 render`. Without it, `q2 preview` uses a
+# different renderer.
+serve: FORCE  ## Build website and serve (q2 preview)
+	q2 preview --static --port 8080
 
 clean: FORCE  ## Clean build artifacts
 	rm -rf _inv api _site .quarto

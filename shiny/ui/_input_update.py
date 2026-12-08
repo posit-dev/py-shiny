@@ -385,7 +385,7 @@ def update_radio_buttons(
     selected
         The values that should be initially selected, if any.
     inline
-        If ``True```, the result is displayed inline
+        If ``True``, the result is displayed inline
     session
         A :class:`~shiny.Session` instance. If not provided, it is inferred via
         :func:`~shiny.session.get_current_session`.

@@ -266,7 +266,7 @@ def run_app(
     app_dir
         The directory to look for ``app`` under (by adding this to the ``PYTHONPATH``).
     factory
-        Treat ``app`` as an application factory, i.e. a () -> <ASGI app> callable.
+        Treat ``app`` as an application factory, i.e. a ``() -> <ASGI app>`` callable.
     launch_browser
         Launch app browser after app starts, using the Python webbrowser module.
     **kwargs

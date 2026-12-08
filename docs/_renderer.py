@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import base64
 import html
+import inspect
 import os
 import re
 from importlib.resources import files
 from pathlib import Path
+from textwrap import indent
 from typing import Literal, Optional, TypedDict, Union
 
 import quartodoc.ast as qast
@@ -16,6 +18,7 @@ from griffe import (
     DocstringReturn,
     DocstringSectionReturns,
     DocstringSectionText,
+    DocstringSectionYields,
     Expr,
     ExprName,
     Function,
@@ -27,6 +30,9 @@ from quartodoc.renderers.base import convert_rst_link_to_md, sanitize
 from quartodoc.renderers.md_renderer import ParamRow
 
 SHINY_PATH = Path(files("shiny").joinpath())
+
+# A definition list term: its content, between explicit raw HTML `<code>` tags.
+RAW_CODE_TERM = r"`<code>`{=html}\1`</code>`{=html}"
 
 
 # This is the same as the FileContentJson type in TypeScript.
@@ -55,6 +61,8 @@ class Renderer(MdRenderer):
         if len(el.members) == 1 and "__call__" in el.members.keys():
             return self.render(el.members["__call__"])
 
+        repair_docstring_indent(el)
+
         # Not a __call__ Alias, so render as normal.
         rendered = super().render(el)
 
@@ -82,7 +90,7 @@ class Renderer(MdRenderer):
 
         assert_no_sphinx_comments(el, converted)
 
-        return converted
+        return escape_literal_markup(fence_indented_code_blocks(converted))
 
     @dispatch
     def render(self, el: DocstringSectionText):
@@ -132,6 +140,57 @@ class Renderer(MdRenderer):
         return super().render(el)
 
     @dispatch
+    def render(self, el: DocstringSectionYields):
+        # quartodoc does not render "Yields" sections. Render them like "Returns".
+        rows = [
+            ParamRow(
+                item.name,
+                item.description,
+                annotation=self.render_annotation(item.annotation),
+            )
+            for item in el.value
+        ]
+        return self._render_table(
+            rows, ["Name", "Type", "Description"], style="returns"
+        )
+
+    def _render_table(
+        self,
+        rows: list[ParamRow],
+        headers: list[str],
+        style: Literal["parameters", "attributes", "returns"],
+    ) -> str:
+        if self.table_style != "description-list":
+            return super()._render_table(rows, headers, style)
+
+        # Quarto 2 does not support Pandoc definition lists (a term followed by a
+        # `:   definition` line). Write the `.definition-list` div form instead: one
+        # bullet per term, with the definition as a nested bullet.
+        items: list[str] = []
+        for row in rows:
+            if row.name is not None:
+                row.name = escape_underscores(row.name)
+            term, description = row.to_definition_list()
+            if row.default is not None:
+                # Write the default value as raw HTML. As markdown, Quarto 2 turns its
+                # quotes into curly quotes and reads `{}` as an attribute block.
+                default = html.escape(str(row.default)).replace("`", "&#96;")
+                term = str(term).replace(
+                    f"[{sanitize(str(row.default), escape_quotes=True)}]"
+                    "{.parameter-default}",
+                    f"[`{default}`{{=html}}]{{.parameter-default}}",
+                )
+            # Mark the term's HTML tags as raw HTML. Quarto 2 warns about each HTML
+            # tag that is written directly in markdown.
+            term = re.sub(
+                r"^<code>(.*)</code>$", RAW_CODE_TERM, str(term), flags=re.DOTALL
+            )
+            # The nested bullet's content starts at column 4.
+            definition = indent(escape_braces(str(description)), prefix="    ").strip()
+            items.append(f"* {term}\n  - {definition}")
+        return "::: {.definition-list}\n" + "\n\n".join(items) + "\n:::"
+
+    @dispatch
     def render_annotation(self, el: None):
         return ""
 
@@ -146,7 +205,7 @@ class Renderer(MdRenderer):
     @dispatch
     def render_annotation(self, el: ExprName):
         # e.g. Name(source="Optional", full="typing.Optional")
-        return f"[{el.name}](`{el.canonical_path}`)"
+        return f"[{escape_underscores(el.name)}](`{el.canonical_path}`)"
 
     @dispatch
     # Overload of `quartodoc.renderers.md_renderer` to fix bug where the descriptions
@@ -186,9 +245,12 @@ class Renderer(MdRenderer):
                 short_parts.append(part)
 
             short = " ".join(short_parts)
+            # Like the text sections, a summary can have HTML tags as text. Keep the
+            # quotes, so that they stay typographic quotes.
+            short = html_escape_except_backticks(short, quote=False)
             short = convert_rst_link_to_md(short)
 
-            return short
+            return escape_literal_markup(short)
 
         return ""
 
@@ -208,7 +270,7 @@ class Renderer(MdRenderer):
         return super().signature(el, source)
 
 
-def html_escape_except_backticks(s: str) -> str:
+def html_escape_except_backticks(s: str, quote: bool = True) -> str:
     """
     HTML-escape a string, except for content inside of backticks.
 
@@ -229,12 +291,197 @@ def html_escape_except_backticks(s: str) -> str:
 
     # Iterate over the parts, escaping the non-backtick parts, and preserving backticks in the backtick parts
     escaped_parts = [
-        html.escape(part) if i % 2 == 0 else part for i, part in enumerate(parts)
+        html.escape(part, quote=quote) if i % 2 == 0 else part
+        for i, part in enumerate(parts)
     ]
 
     # Join the escaped parts back together
     escaped_string = "".join(escaped_parts)
     return escaped_string
+
+
+def repair_docstring_indent(el: Union[Object, Alias]) -> None:
+    """
+    Repair a docstring whose common indent could not be removed.
+
+    A docstring that is not a raw string and has a `\\n` escape (e.g. in example code)
+    holds a real newline, so the text after it starts in column 0. Then
+    `inspect.cleandoc()` finds no common indent to remove, every other line keeps its
+    indent, and the whole docstring renders as indented code blocks.
+
+    This puts the escape back and removes the indent. It is needed for docstrings of
+    other packages (e.g. htmltools, shinychat), which can't be fixed here.
+    """
+    doc = el.docstring
+    if doc is None:
+        return
+
+    lines = doc.value.split("\n")
+    rest = [line for line in lines[1:] if line.strip() != ""]
+    unindented = [line for line in rest if not line.startswith(" ")]
+    if (
+        len(rest) == 0
+        or not rest[0].startswith(" ")
+        or len(unindented) == 0
+        # A few stray lines in column 0, not a docstring with an indented block
+        or len(unindented) * 4 > len(rest)
+    ):
+        return
+
+    repaired = [lines[0]]
+    for line in lines[1:]:
+        if line.strip() != "" and not line.startswith(" "):
+            newlines = 1
+            while len(repaired) > 1 and repaired[-1].strip() == "":
+                repaired.pop()
+                newlines += 1
+            repaired[-1] += "\\n" * newlines + line
+        else:
+            repaired.append(line)
+
+    doc.value = inspect.cleandoc("\n".join(repaired))
+    # `parsed` is a cached property
+    doc.__dict__.pop("parsed", None)
+
+
+def escape_underscores(s: str) -> str:
+    """
+    Escape underscores so that markdown does not read them as emphasis.
+
+    Quarto 2 fails to parse a name that starts or ends with an underscore when the name
+    is next to other markup, e.g. `**class_**` or `[Calc_](...)`.
+    """
+    return s.replace("_", r"\_")
+
+
+def escape_braces(s: str) -> str:
+    """
+    Escape curly braces outside of code spans.
+
+    quartodoc puts a parameter's description on one line. If the description has a code
+    block (e.g. CSS in a reST `.. code-block::`), its braces end up in a paragraph, where
+    Quarto 2 reads `{` as the start of an attribute block and fails to parse the page.
+    """
+    code_span = re.compile(r"((?<!`)(`+)(?!`).+?(?<!`)\2(?!`))", flags=re.DOTALL)
+    parts = code_span.split(s)
+    # `split()` returns [text, span, backticks, text, span, backticks, ...]
+    for i in range(0, len(parts), 3):
+        parts[i] = re.sub(r"(?<!\\)([{}])", r"\\\1", parts[i])
+    return "".join(parts[i] for i in range(len(parts)) if i % 3 != 2)
+
+
+def escape_literal_markup(s: str) -> str:
+    """
+    Escape characters that are text, but that Quarto 2 reads as markup.
+
+    * Square brackets that are not a link or a span, e.g. `[Experimental]`. Quarto 2
+      makes an empty span of them and drops the brackets.
+    * An underscore that is not part of a word, e.g. `'_'`. Quarto 2 can fail to parse
+      the page.
+
+    Code blocks and code spans are left alone.
+    """
+    bracket = re.compile(r"(?<![\\!])\[((?:[^\[\]\\]|\\.)*)\](?![(\[{])")
+    underscore = re.compile(r"(?<![\w\\])_(?!\w)")
+    code_span = re.compile(r"((?<!`)(`+)(?!`).+?(?<!`)\2(?!`))", flags=re.DOTALL)
+
+    def escape_text(text: str) -> str:
+        parts = code_span.split(text)
+        # `split()` returns [text, span, backticks, text, span, backticks, ...]
+        for i in range(0, len(parts), 3):
+            part = underscore.sub(r"\\_", parts[i])
+            while True:
+                # Innermost brackets first, then the ones around them
+                part, n = bracket.subn(r"\\[\1\\]", part)
+                if n == 0:
+                    break
+            parts[i] = part
+        return "".join(parts[i] for i in range(len(parts)) if i % 3 != 2)
+
+    out: list[str] = []
+    text: list[str] = []
+    fence: Optional[str] = None
+    for line in s.split("\n"):
+        marker = re.match(r"\s*(`{3,}|~{3,})", line)
+        if fence is None and marker:
+            fence = marker.group(1)
+            out.append(escape_text("\n".join(text)))
+            text = [line]
+        elif fence is not None:
+            text.append(line)
+            if (
+                marker
+                and marker.group(1).startswith(fence)
+                and line.strip() == marker.group(1)
+            ):
+                fence = None
+                out.append("\n".join(text))
+                text = []
+        else:
+            text.append(line)
+    out.append("\n".join(text) if fence is not None else escape_text("\n".join(text)))
+
+    return "\n".join(out)
+
+
+def fence_indented_code_blocks(s: str) -> str:
+    """
+    Convert indented code blocks (and bare doctests) into fenced code blocks.
+
+    Quarto 2 does not support code blocks that are marked by a 4-space indent, and it
+    fails to parse a page that has one. Docstrings (in particular, ones from other
+    packages) have them, e.g. a reST literal block after a `::`.
+
+    Only top-level blocks are converted. Indented lines that continue a list item are
+    left alone.
+    """
+    lines = s.split("\n")
+    out: list[str] = []
+    in_fence = False
+    in_list = False
+    block: list[str]
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        prev_is_blank = i == 0 or lines[i - 1].strip() == ""
+
+        if re.match(r"\s*(```|~~~)", line):
+            in_fence = not in_fence
+        elif in_fence or line.strip() == "":
+            pass
+        elif line.startswith(">>>"):
+            # A doctest that is not in a code block: Quarto reads `>>>` as block quotes.
+            in_list = False
+            block = []
+            while i < len(lines) and lines[i].strip() != "":
+                block.append(lines[i])
+                i += 1
+            out.extend(["```python", *block, "```"])
+            continue
+        elif re.match(r"([*+-]|\d+[.)])\s", line):
+            in_list = True
+        elif line.startswith(":::") or (prev_is_blank and not line.startswith(" ")):
+            in_list = False
+        elif prev_is_blank and not in_list and line.startswith("    "):
+            # Collect the whole block, including blank lines between its chunks.
+            block = []
+            while i < len(lines) and (
+                lines[i].startswith("    ") or lines[i].strip() == ""
+            ):
+                block.append(lines[i][4:])
+                i += 1
+            trailing_blank: list[str] = []
+            while block[-1].strip() == "":
+                trailing_blank.append(block.pop())
+            backticks = re.findall(r"`+", "\n".join(block))
+            fence = "`" * max([3, *(len(x) + 1 for x in backticks)])
+            out.extend([fence, *block, fence, *trailing_blank])
+            continue
+
+        out.append(line)
+        i += 1
+
+    return "\n".join(out)
 
 
 def prefix_bare_functions_with_func(s: str) -> str:

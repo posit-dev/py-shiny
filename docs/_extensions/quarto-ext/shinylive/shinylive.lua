@@ -393,6 +393,180 @@ function getShinyliveBaseDeps(language)
   return deps
 end
 
+-- =============================================================================
+-- Quarto 2 support
+-- =============================================================================
+-- Quarto 2 does not have `quarto.doc.attach_to_dependency()`, does not support
+-- the `serviceworkers` and `meta` fields (or script attributes) of
+-- `quarto.doc.add_html_dependency()`, and has no `quarto run` to execute
+-- shinylive's `codeblock-to-json.js`. On Quarto 2, this filter collects every
+-- shinylive file that the document needs and registers them once, at the end
+-- of the document, with APIs that Quarto 2 does have.
+local isQuarto2 = quarto.doc.attach_to_dependency == nil
+
+-- Files of the single "shinylive" dependency for the current document.
+local q2State = nil
+local function q2ResetState()
+  q2State = {
+    stylesheets = {},
+    scripts = {},
+    resources = {},
+    seen = {},
+    serviceworkers = {},
+    used = false,
+  }
+end
+q2ResetState()
+
+local function q2AddResource(file)
+  if not q2State.seen[file.name] then
+    q2State.seen[file.name] = true
+    table.insert(q2State.resources, { name = file.name, path = file.path })
+  end
+end
+
+-- Split a base html dependency from `shinylive extension base-htmldeps` into
+-- the parts that Quarto 2 can and cannot register.
+local function q2CollectBaseDep(dep)
+  for _, sw in ipairs(dep.serviceworkers or {}) do
+    table.insert(q2State.serviceworkers, sw)
+  end
+  for _, file in ipairs(dep.stylesheets or {}) do
+    table.insert(q2State.stylesheets, { name = file.name, path = file.path })
+    q2State.seen[file.name] = true
+  end
+  for _, file in ipairs(dep.scripts or {}) do
+    -- Scripts need their attributes (`type="module"`), which Quarto 2 drops.
+    -- Copy them as plain resources, and write the <script> tags by hand.
+    table.insert(q2State.scripts, file)
+    q2AddResource(file)
+  end
+  for _, file in ipairs(dep.resources or {}) do
+    q2AddResource(file)
+  end
+end
+
+local function q2CopyFile(source, destination)
+  local input = io.open(source, "rb")
+  if input == nil then
+    throw_quarto_error("Could not read shinylive file: " .. source)
+  end
+  local content = input:read("a")
+  input:close()
+  local output = io.open(destination, "wb")
+  if output == nil then
+    throw_quarto_error("Could not write shinylive file: " .. destination)
+  end
+  output:write(content)
+  output:close()
+end
+
+-- Lua version of shinylive's `codeblock-to-json.js`, without the `#|` options
+-- (this filter only needs the files, to find each app's package dependencies).
+local function q2ParseCodeblockFiles(text)
+  local files = {}
+  local current = nil
+  local inOptions = true
+  local function finish()
+    if current ~= nil then
+      current.content = table.concat(current.lines, "\n"):gsub("%s+$", "")
+      current.lines = nil
+      table.insert(files, current)
+    end
+  end
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    if inOptions and line:match("^#|") then
+      goto continue
+    end
+    inOptions = false
+    local fileName = line:match("^##%s*file:%s*(.-)%s*$")
+    if fileName ~= nil then
+      finish()
+      current = { name = fileName, type = "text", lines = {} }
+      goto continue
+    end
+    if current == nil then
+      current = { name = "app.py", type = "text", lines = {} }
+    end
+    local fileType = line:match("^##%s*type:%s*(.-)%s*$")
+    if fileType ~= nil and #current.lines == 0 then
+      current.type = fileType
+      goto continue
+    end
+    table.insert(current.lines, line)
+    ::continue::
+  end
+  finish()
+  return files
+end
+
+local function q2CodeBlock(el, language)
+  ensurePyshinyliveVersion(language)
+
+  if not hasDoneSetup.base then
+    hasDoneSetup.base = true
+    local infoObj = callShinylive(language, { "extension", "info" })
+    versions[language] = { version = infoObj.version, assets_version = infoObj.assets_version }
+    for _, dep in ipairs(getShinyliveBaseDeps(language)) do
+      q2CollectBaseDep(dep)
+    end
+  end
+  if not hasDoneSetup[language] then
+    hasDoneSetup[language] = true
+    for _, file in ipairs(callShinylive(language, { "extension", "language-resources" })) do
+      q2AddResource(file)
+    end
+  end
+
+  local appDeps = callShinylive(
+    language,
+    { "extension", "app-resources" },
+    quarto.json.encode(q2ParseCodeblockFiles(el.text))
+  )
+  for _, file in ipairs(appDeps) do
+    q2AddResource(file)
+  end
+  q2State.used = true
+end
+
+-- Register everything that the document's shinylive code blocks need.
+local function q2Finish()
+  if not q2State.used then
+    return
+  end
+  local language = versions.python and "python" or "r"
+  local assetsVersion = versions[language].assets_version
+
+  quarto.doc.add_html_dependency({
+    name = "shinylive",
+    version = assetsVersion,
+    stylesheets = q2State.stylesheets,
+    resources = q2State.resources,
+  })
+  quarto.doc.add_html_dependency({
+    name = "shinylive-quarto-css",
+    stylesheets = { "resources/css/shinylive-quarto.css" }
+  })
+
+  -- The service worker must be at the root of the site.
+  for _, sw in ipairs(q2State.serviceworkers) do
+    q2CopyFile(sw.source, quarto.project.output_directory .. sw.destination)
+  end
+
+  -- Quarto 2 puts a dependency's files in `site_libs/libs/<name>/<version>/`.
+  local offset = quarto.project.offset
+  local depDir = offset .. "/site_libs/libs/shinylive/" .. assetsVersion .. "/"
+  local head = { '<meta name="shinylive:serviceworker_dir" content="' .. offset .. '">' }
+  for _, script in ipairs(q2State.scripts) do
+    local attribs = ""
+    for key, value in pairs(script.attribs or {}) do
+      attribs = attribs .. " " .. key .. '="' .. value .. '"'
+    end
+    table.insert(head, '<script src="' .. depDir .. script.name .. '"' .. attribs .. "></script>")
+  end
+  quarto.doc.include_text("in-header", table.concat(head, "\n"))
+end
+
 return {
   {
     CodeBlock = function(el)
@@ -410,32 +584,36 @@ return {
         -- Not a shinylive codeblock, return
         return
       end
-      -- Setup language and language-agnostic dependencies
-      ensureLanguageSetup(language)
+      if isQuarto2 then
+        q2CodeBlock(el, language)
+      else
+        -- Setup language and language-agnostic dependencies
+        ensureLanguageSetup(language)
 
-      -- Convert code block to JSON string in the same format as app.json.
-      local parsedCodeblockJson = pandoc.pipe(
-        "quarto",
-        { "run", codeblockScript, language },
-        el.text
-      )
+        -- Convert code block to JSON string in the same format as app.json.
+        local parsedCodeblockJson = pandoc.pipe(
+          "quarto",
+          { "run", codeblockScript, language },
+          el.text
+        )
 
-      -- This contains "files" and "quartoArgs" keys.
-      local parsedCodeblock = quarto.json.decode(parsedCodeblockJson)
+        -- This contains "files" and "quartoArgs" keys.
+        local parsedCodeblock = quarto.json.decode(parsedCodeblockJson)
 
-      -- Find Python package dependencies for the current app.
-      local appDeps = callShinylive(
-        language,
-        { "extension", "app-resources" },
-        -- Send as piped input to the shinylive command
-        quarto.json.encode(parsedCodeblock["files"])
-      )
+        -- Find Python package dependencies for the current app.
+        local appDeps = callShinylive(
+          language,
+          { "extension", "app-resources" },
+          -- Send as piped input to the shinylive command
+          quarto.json.encode(parsedCodeblock["files"])
+        )
 
-      -- Add app specific dependencies
-      for idx, dep in ipairs(appDeps) do
-        if not appSpecificDeps[dep.name] then
-          appSpecificDeps[dep.name] = true
-          quarto.doc.attach_to_dependency("shinylive", dep)
+        -- Add app specific dependencies
+        for idx, dep in ipairs(appDeps) do
+          if not appSpecificDeps[dep.name] then
+            appSpecificDeps[dep.name] = true
+            quarto.doc.attach_to_dependency("shinylive", dep)
+          end
         end
       end
 
@@ -449,6 +627,13 @@ return {
         el.attr.classes:insert("shinylive-r")
       end
       return el
+    end
+  },
+  {
+    Pandoc = function(doc)
+      if isQuarto2 then
+        q2Finish()
+      end
     end
   }
 }

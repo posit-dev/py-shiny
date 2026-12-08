@@ -2,6 +2,8 @@ project:
   type: website
   output-dir: _site
 
+quarto-required: "^2"
+
 format:
   html:
     toc: true
@@ -31,6 +33,13 @@ website:
 
 metadata-files:
   - api/_sidebar.yml
+
+# The `{shinylive-python}` code blocks are for the shinylive filter, not for an engine.
+# Without this, the Jupyter engine takes every language that no other engine claims,
+# and each page with a Shinylive app goes through Jupyter.
+engines:
+  - jupyter:
+      claims: [python]
 
 filters:
   - shinylive

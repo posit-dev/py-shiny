@@ -50,7 +50,7 @@ def popover(
         The placement of the popover relative to its trigger.
     options
         A list of additional
-        `options <https://getbootstrap.com/docs/5.3/components/popovers/#options>`_.
+        [options](https://getbootstrap.com/docs/5.3/components/popovers/#options).
 
 
     Closing popovers

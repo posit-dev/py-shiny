@@ -175,6 +175,8 @@ doc = [
     "pydantic>=2.7.4",
     "quartodoc>=0.8.1",
     "griffe>=1.3.2,<2.0.0",
+    # Quarto 2 (the `q2` command), which renders the docs site
+    "quarto2>=2.0.50",
 ]
 add-test = [
     "chatlas[anthropic,openai]",
