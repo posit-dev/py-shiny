@@ -34,7 +34,7 @@ Run these commands from the root of the repository.
     make -C docs deps
     ```
 
-3. Make sure that `q2` is version 2.0.50 or later.
+3. Make sure that `q2` is version 2.0.51 or later.
 
     ```bash
     q2 --version

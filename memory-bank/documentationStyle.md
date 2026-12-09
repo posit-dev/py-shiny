@@ -108,13 +108,17 @@ The two vendored Lua filters in `docs/_extensions/` are patched for Quarto 2
 - `interlinks.lua`: finds the inventories from `quarto.project.directory`
   (Quarto 2 does not run filters from the page's folder) and accepts link
   targets whose backticks are not percent-encoded.
-- `shinylive.lua`: Quarto 2 has no `quarto.doc.attach_to_dependency()`, no
-  `serviceworkers`/`meta`/script attributes in `add_html_dependency()`, and no
-  `quarto run`. The Quarto 2 path collects all files, registers one
-  `shinylive` dependency at the end of the page, writes the
-  `<script type="module">` tags and the service worker `<meta>` itself, and
-  copies `shinylive-sw.js` to the site root. When you update either extension
-  from upstream, keep these patches.
+- `shinylive.lua`: Quarto 2 ignores the `serviceworkers` field of
+  `add_html_dependency()` (quarto-dev/q2#1505) and has no `quarto run`
+  (quarto-dev/q2#1508). On Quarto 2 the filter copies `shinylive-sw.js` to the
+  site root itself, and reads the files of each app block with a Lua parser
+  instead of shinylive's `codeblock-to-json.js`. When you update either
+  extension from upstream, keep these patches. When those two issues are
+  closed, replace the extension with the upstream copy.
+
+The filters need q2 2.0.51 or later (`quarto.doc.attach_to_dependency()`,
+`quarto.utils.dump()`, and `meta` and script attributes in
+`add_html_dependency()` arrived in that version).
 
 `docs/_quarto.yml` limits the Jupyter engine to `{python}` cells
 (`engines: - jupyter: claims: [python]`). Without it, Jupyter takes the

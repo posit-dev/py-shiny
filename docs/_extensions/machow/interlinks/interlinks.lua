@@ -10,15 +10,6 @@ end
 
 local inventory = {}
 
--- `quarto.utils.dump` is not available in Quarto 2.
-local function dump(value)
-    if quarto.utils.dump ~= nil then
-        quarto.utils.dump(value)
-    else
-        print(quarto.json.encode(value))
-    end
-end
-
 function lookup(search_object)
 
     local results = {}
@@ -54,12 +45,12 @@ function lookup(search_object)
     end
     if #results > 1 then
         print("Found multiple matches for " .. search_object.name)
-        dump(results)
+        quarto.utils.dump(results)
         return nil
     end
     if #results == 0 then
         print("Found no matches for object:")
-        dump(search_object)
+        quarto.utils.dump(search_object)
     end
 
     return nil

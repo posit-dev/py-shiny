@@ -238,6 +238,25 @@ function compareVersionPart(aPart, bPart)
   return 0
 end
 
+-- Two things that this filter needs are not in Quarto 2 yet. See
+-- `ensureBaseSetup()` and `parseCodeblockFiles()`.
+local isQuarto2 = quarto.version >= "2"
+
+function copyFile(source, destination)
+  local input = io.open(source, "rb")
+  if input == nil then
+    throw_quarto_error("Could not read shinylive file: " .. source)
+  end
+  local content = input:read("a")
+  input:close()
+  local output = io.open(destination, "wb")
+  if output == nil then
+    throw_quarto_error("Could not write shinylive file: " .. destination)
+  end
+  output:write(content)
+  output:close()
+end
+
 function ensurePyshinyliveVersion(language)
   -- Quit early if not python
   if language ~= "python" then
@@ -292,6 +311,14 @@ function ensureBaseSetup(language)
   -- Add language-agnostic dependencies
   local baseDeps = getShinyliveBaseDeps(language)
   for idx, dep in ipairs(baseDeps) do
+    if isQuarto2 and dep.serviceworkers ~= nil then
+      -- Quarto 2 ignores `serviceworkers` (quarto-dev/q2#1505). The service
+      -- worker must be at the root of the site, so copy it there.
+      for _, sw in ipairs(dep.serviceworkers) do
+        copyFile(sw.source, quarto.project.output_directory .. sw.destination)
+      end
+      dep.serviceworkers = nil
+    end
     quarto.doc.add_html_dependency(dep)
   end
 
@@ -379,91 +406,11 @@ function ensureLanguageSetup(language)
   end
 end
 
-function getShinyliveBaseDeps(language)
-  -- Relative path from the current page to the root of the site. This is needed
-  -- to find out where shinylive-sw.js is, relative to the current page.
-  if quarto.project.offset == nil then
-    throw_quarto_error("The `shinylive` extension must be used in a Quarto project directory (with a _quarto.yml file).")
-  end
-  local deps = callShinylive(
-    language,
-    { "extension", "base-htmldeps", "--sw-dir", quarto.project.offset },
-    ""
-  )
-  return deps
-end
-
--- =============================================================================
--- Quarto 2 support
--- =============================================================================
--- Quarto 2 does not have `quarto.doc.attach_to_dependency()`, does not support
--- the `serviceworkers` and `meta` fields (or script attributes) of
--- `quarto.doc.add_html_dependency()`, and has no `quarto run` to execute
--- shinylive's `codeblock-to-json.js`. On Quarto 2, this filter collects every
--- shinylive file that the document needs and registers them once, at the end
--- of the document, with APIs that Quarto 2 does have.
-local isQuarto2 = quarto.doc.attach_to_dependency == nil
-
--- Files of the single "shinylive" dependency for the current document.
-local q2State = nil
-local function q2ResetState()
-  q2State = {
-    stylesheets = {},
-    scripts = {},
-    resources = {},
-    seen = {},
-    serviceworkers = {},
-    used = false,
-  }
-end
-q2ResetState()
-
-local function q2AddResource(file)
-  if not q2State.seen[file.name] then
-    q2State.seen[file.name] = true
-    table.insert(q2State.resources, { name = file.name, path = file.path })
-  end
-end
-
--- Split a base html dependency from `shinylive extension base-htmldeps` into
--- the parts that Quarto 2 can and cannot register.
-local function q2CollectBaseDep(dep)
-  for _, sw in ipairs(dep.serviceworkers or {}) do
-    table.insert(q2State.serviceworkers, sw)
-  end
-  for _, file in ipairs(dep.stylesheets or {}) do
-    table.insert(q2State.stylesheets, { name = file.name, path = file.path })
-    q2State.seen[file.name] = true
-  end
-  for _, file in ipairs(dep.scripts or {}) do
-    -- Scripts need their attributes (`type="module"`), which Quarto 2 drops.
-    -- Copy them as plain resources, and write the <script> tags by hand.
-    table.insert(q2State.scripts, file)
-    q2AddResource(file)
-  end
-  for _, file in ipairs(dep.resources or {}) do
-    q2AddResource(file)
-  end
-end
-
-local function q2CopyFile(source, destination)
-  local input = io.open(source, "rb")
-  if input == nil then
-    throw_quarto_error("Could not read shinylive file: " .. source)
-  end
-  local content = input:read("a")
-  input:close()
-  local output = io.open(destination, "wb")
-  if output == nil then
-    throw_quarto_error("Could not write shinylive file: " .. destination)
-  end
-  output:write(content)
-  output:close()
-end
-
--- Lua version of shinylive's `codeblock-to-json.js`, without the `#|` options
--- (this filter only needs the files, to find each app's package dependencies).
-local function q2ParseCodeblockFiles(text)
+-- Quarto 2 has no `quarto run` (quarto-dev/q2#1508), so shinylive's
+-- `codeblock-to-json.js` cannot run there. This is the same parser in Lua,
+-- without the `#|` options: this filter only needs the files, to find each
+-- app's package dependencies.
+function parseCodeblockFiles(text)
   local files = {}
   local current = nil
   local inOptions = true
@@ -500,71 +447,18 @@ local function q2ParseCodeblockFiles(text)
   return files
 end
 
-local function q2CodeBlock(el, language)
-  ensurePyshinyliveVersion(language)
-
-  if not hasDoneSetup.base then
-    hasDoneSetup.base = true
-    local infoObj = callShinylive(language, { "extension", "info" })
-    versions[language] = { version = infoObj.version, assets_version = infoObj.assets_version }
-    for _, dep in ipairs(getShinyliveBaseDeps(language)) do
-      q2CollectBaseDep(dep)
-    end
+function getShinyliveBaseDeps(language)
+  -- Relative path from the current page to the root of the site. This is needed
+  -- to find out where shinylive-sw.js is, relative to the current page.
+  if quarto.project.offset == nil then
+    throw_quarto_error("The `shinylive` extension must be used in a Quarto project directory (with a _quarto.yml file).")
   end
-  if not hasDoneSetup[language] then
-    hasDoneSetup[language] = true
-    for _, file in ipairs(callShinylive(language, { "extension", "language-resources" })) do
-      q2AddResource(file)
-    end
-  end
-
-  local appDeps = callShinylive(
+  local deps = callShinylive(
     language,
-    { "extension", "app-resources" },
-    quarto.json.encode(q2ParseCodeblockFiles(el.text))
+    { "extension", "base-htmldeps", "--sw-dir", quarto.project.offset },
+    ""
   )
-  for _, file in ipairs(appDeps) do
-    q2AddResource(file)
-  end
-  q2State.used = true
-end
-
--- Register everything that the document's shinylive code blocks need.
-local function q2Finish()
-  if not q2State.used then
-    return
-  end
-  local language = versions.python and "python" or "r"
-  local assetsVersion = versions[language].assets_version
-
-  quarto.doc.add_html_dependency({
-    name = "shinylive",
-    version = assetsVersion,
-    stylesheets = q2State.stylesheets,
-    resources = q2State.resources,
-  })
-  quarto.doc.add_html_dependency({
-    name = "shinylive-quarto-css",
-    stylesheets = { "resources/css/shinylive-quarto.css" }
-  })
-
-  -- The service worker must be at the root of the site.
-  for _, sw in ipairs(q2State.serviceworkers) do
-    q2CopyFile(sw.source, quarto.project.output_directory .. sw.destination)
-  end
-
-  -- Quarto 2 puts a dependency's files in `site_libs/libs/<name>/<version>/`.
-  local offset = quarto.project.offset
-  local depDir = offset .. "/site_libs/libs/shinylive/" .. assetsVersion .. "/"
-  local head = { '<meta name="shinylive:serviceworker_dir" content="' .. offset .. '">' }
-  for _, script in ipairs(q2State.scripts) do
-    local attribs = ""
-    for key, value in pairs(script.attribs or {}) do
-      attribs = attribs .. " " .. key .. '="' .. value .. '"'
-    end
-    table.insert(head, '<script src="' .. depDir .. script.name .. '"' .. attribs .. "></script>")
-  end
-  quarto.doc.include_text("in-header", table.concat(head, "\n"))
+  return deps
 end
 
 return {
@@ -584,12 +478,14 @@ return {
         -- Not a shinylive codeblock, return
         return
       end
-      if isQuarto2 then
-        q2CodeBlock(el, language)
-      else
-        -- Setup language and language-agnostic dependencies
-        ensureLanguageSetup(language)
+      -- Setup language and language-agnostic dependencies
+      ensureLanguageSetup(language)
 
+      -- This contains a "files" key.
+      local parsedCodeblock
+      if isQuarto2 then
+        parsedCodeblock = { files = parseCodeblockFiles(el.text) }
+      else
         -- Convert code block to JSON string in the same format as app.json.
         local parsedCodeblockJson = pandoc.pipe(
           "quarto",
@@ -598,22 +494,22 @@ return {
         )
 
         -- This contains "files" and "quartoArgs" keys.
-        local parsedCodeblock = quarto.json.decode(parsedCodeblockJson)
+        parsedCodeblock = quarto.json.decode(parsedCodeblockJson)
+      end
 
-        -- Find Python package dependencies for the current app.
-        local appDeps = callShinylive(
-          language,
-          { "extension", "app-resources" },
-          -- Send as piped input to the shinylive command
-          quarto.json.encode(parsedCodeblock["files"])
-        )
+      -- Find Python package dependencies for the current app.
+      local appDeps = callShinylive(
+        language,
+        { "extension", "app-resources" },
+        -- Send as piped input to the shinylive command
+        quarto.json.encode(parsedCodeblock["files"])
+      )
 
-        -- Add app specific dependencies
-        for idx, dep in ipairs(appDeps) do
-          if not appSpecificDeps[dep.name] then
-            appSpecificDeps[dep.name] = true
-            quarto.doc.attach_to_dependency("shinylive", dep)
-          end
+      -- Add app specific dependencies
+      for idx, dep in ipairs(appDeps) do
+        if not appSpecificDeps[dep.name] then
+          appSpecificDeps[dep.name] = true
+          quarto.doc.attach_to_dependency("shinylive", dep)
         end
       end
 
@@ -627,13 +523,6 @@ return {
         el.attr.classes:insert("shinylive-r")
       end
       return el
-    end
-  },
-  {
-    Pandoc = function(doc)
-      if isQuarto2 then
-        q2Finish()
-      end
     end
   }
 }
