@@ -87,7 +87,12 @@ jobs:
 
       - name: Use local build of shinylive for building docs
         if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.build_only_shinylive != true)
+        # build/ also holds the Pyodide of earlier shinylive releases
+        # (shinylive/pyodide-<version>/, ~100 MB), which only the shinylive site uses.
+        # Drop it as shinylive's `make dist` does, or py-shinylive copies it
+        # into the docs site. `_shinylive/` is a separate copy, so it keeps them.
         run: |
+          rm -rf shinylive-repo/build/shinylive/pyodide-[0-9]*
           cd shinylive-repo && shinylive assets install-from-local ./build
 
       # =====================================================
