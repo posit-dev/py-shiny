@@ -471,8 +471,9 @@ class App:
         action: str = request.path_params["action"]  # type: ignore
         subpath: str = request.path_params["subpath"]  # type: ignore
 
-        if session_id in self._sessions:
-            session: AppSession = self._sessions[session_id]
+        session = self._sessions.get(session_id)
+        # A refusal gets the same 404 as an unknown session ID.
+        if session is not None and session._request_from_session_user(request):
             with session_context(session):
                 return await session._handle_request(request, action, subpath)
 

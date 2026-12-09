@@ -957,6 +957,30 @@ async def _invoke_destroy_callbacks(
             await callbacks.invoke()
 
 
+def credentials_header(conn: HTTPConnection) -> str | None:
+    """
+    The JSON credentials a hosting proxy (e.g. Posit Connect) sends, like
+    `{"user": "alice", "groups": ["admins"]}`.
+    """
+    # Connect sends "rstudio-connect-credentials" because it treats py-shiny apps as
+    # FastAPI apps. Once it has proper Shiny support, this fallback can be removed.
+    for name in ("shiny-server-credentials", "rstudio-connect-credentials"):
+        if name in conn.headers:
+            return conn.headers[name]
+    return None
+
+
+def credentials_user(header: str) -> str | None:
+    try:
+        creds = json.loads(header)
+    except ValueError:
+        return None
+    if not isinstance(creds, dict):
+        return None
+    user = cast(dict[str, object], creds).get("user")
+    return user if isinstance(user, str) else None
+
+
 def _validate_idle_action(fn: Callable[[], object]) -> None:
     """Reject an async `fn` for `run_once_when_idle()`, which calls it without awaiting."""
     if _utils.is_async_callable(fn):
@@ -1057,15 +1081,7 @@ class AppSession(Session):
         self._user: str | None = None
         self._groups: list[str] | None = None
 
-        credentials_json: str = ""
-        if "shiny-server-credentials" in self.http_conn.headers:
-            credentials_json = self.http_conn.headers["shiny-server-credentials"]
-        elif "rstudio-connect-credentials" in self.http_conn.headers:
-            # Fall back to "rstudio-connect-credentials" if "shiny-server-credentials"
-            # isn't available. Note: This is only needed temporarily, because Connect
-            # treates PyShiny apps as FastAPI apps. When there's proper Shiny support,
-            # this can be removed.
-            credentials_json = self.http_conn.headers["rstudio-connect-credentials"]
+        credentials_json = credentials_header(self.http_conn)
         if credentials_json:
             try:
                 creds = json.loads(credentials_json)
@@ -1145,6 +1161,20 @@ class AppSession(Session):
     @property
     def groups(self) -> list[str] | None:
         return self._groups
+
+    def _request_from_session_user(self, request: Request) -> bool:
+        """
+        Whether an HTTP request to this session's routes (downloads, uploads,
+        dynamic routes) comes from the proxy-identified user who owns the session,
+        so a copied session URL can't be used by another logged-in user.
+        """
+        if self._user is None:
+            return True
+        # Shiny Server Pro only sends credentials with the websocket.
+        header = credentials_header(request)
+        if header is None:
+            return True
+        return credentials_user(header) == self._user
 
     async def close(self, code: int = 1001) -> None:
         await self._conn.close(code, None)
