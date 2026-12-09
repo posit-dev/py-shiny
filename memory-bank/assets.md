@@ -42,6 +42,14 @@ Related files:
 files under `shiny/www/shared/sass/preset/` were actually updated — a partial
 run can leave presets stale.
 
+**Pitfall**: vendoring copies only the compiled JS/CSS. An upstream PR that
+also changes R-generated markup (e.g. bslib's `R/sidebar.R` or `R/page.R`)
+needs a matching Python port, or the new CSS/JS may target markup py-shiny
+doesn't emit. To find the upstream commits a sync brings in, compare the old
+and new SHAs in `shiny/www/shared/{,bslib/}_version.json`
+(`gh api repos/rstudio/<repo>/compare/<old>...<new>`), then check each PR's
+non-asset files.
+
 ## py-shiny TypeScript bundle
 
 Client-side code is in `js/`:
