@@ -27,13 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
-* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them. This happened for an output in a tab that hadn't been opened yet, or an output whose render function was defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action. (#XXXX)
+* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them. This happened for an output in a tab that hadn't been opened yet, or an output whose render function was defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action. (#2649)
 
-* Busy spinners are less jumpy: a compact output, such as a one-line `@render.text`, no longer briefly grows to the spinner's size and back on every quick recalculation. An empty `@render.ui` output now shows a spinner while it calculates, instead of staying blank. (#XXXX)
+* Busy spinners are less jumpy: a compact output, such as a one-line `@render.text`, no longer briefly grows to the spinner's size and back on every quick recalculation. An empty `@render.ui` output now shows a spinner while it calculates, instead of staying blank. (#2649)
 
-* Modal dialogs, such as those from `ui.modal_show()`, now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers. (#XXXX)
+* Modal dialogs, such as those from `ui.modal_show()`, now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers. (#2649)
 
-* When uploading several files at once with `ui.input_file(multiple=True)`, the progress bar no longer jumps back to 0% as each file starts. (#XXXX)
+* When uploading several files at once with `ui.input_file(multiple=True)`, the progress bar no longer jumps back to 0% as each file starts. (#2649)
 
 * Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). More generally, reads inside `reactive.isolate()` (which `@reactive.event` also uses) no longer stay registered on the values they read, and `on_invalidate()` callbacks registered inside the block now run when it exits, instead of whenever a value it read next changes, or never. (#2642)
 
