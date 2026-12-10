@@ -5,6 +5,7 @@ import datetime
 
 import numpy as np
 import orjson
+import pandas as pd
 import pytest
 
 from shiny.json import from_json, to_json
@@ -68,3 +69,14 @@ def test_from_json_reverses_to_json():
 def test_from_json_rejects_invalid_json():
     with pytest.raises(ValueError):
         from_json("{oops")
+
+
+def test_to_json_fragment_must_be_utf8():
+    with pytest.raises(UnicodeDecodeError):
+        to_json({"x": orjson.Fragment(b'"caf\xe9"')})
+
+
+def test_to_json_pandas_timestamp():
+    assert to_json([pd.Timestamp("2024-01-02 03:04:05"), pd.NaT]) == (
+        '["2024-01-02T03:04:05",null]'
+    )
