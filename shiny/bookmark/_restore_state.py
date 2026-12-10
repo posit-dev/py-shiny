@@ -129,7 +129,14 @@ class RestoreContext:
     # from the onRestore function.
     values: dict[str, Any]
 
+    _flushed: bool
+    """
+    Set to `True` the first time `flush_pending()` is called. For a session's restore
+    context, that is the end of the session's first reactive flush.
+    """
+
     def __init__(self):
+        self._flushed = False
         self.reset()
 
     def reset(self) -> None:
@@ -227,6 +234,7 @@ class RestoreContext:
     # This should be called before a restore context is popped off the stack.
     def flush_pending(self) -> None:
         self.input.flush_pending()
+        self._flushed = True
 
     def as_state(self) -> RestoreState:
         """
