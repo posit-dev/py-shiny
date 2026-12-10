@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import numpy as np
 import orjson
+import pandas as pd
 import pytest
 
 from shiny import App, Inputs, Outputs, Session, module, ui
@@ -107,6 +108,31 @@ async def test_send_message_embeds_pre_encoded_json():
     assert strict_json_loads(text) == {"values": {"df": {"data": [[1, "a"], [2, "b"]]}}}
 
 
+@pytest.mark.asyncio
+async def test_send_message_numpy_scalars_are_plain_numbers():
+    # e.g. `ui.update_numeric(value=df["x"].sum())`
+    text = await sent_text(
+        {"custom": {"x": [np.int64(2), np.float64(1.5), np.float64("nan")]}}
+    )
+
+    assert strict_json_loads(text) == {"custom": {"x": [2, 1.5, None]}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_numpy_scalar_beside_stdlib_only_value():
+    text = await sent_text({"custom": {"x": [np.int64(2), 2**70]}})
+
+    assert strict_json_loads(text) == {"custom": {"x": [2, 1180591620717411303424]}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_iterable_is_not_listified():
+    # Listifying iterables, as Jupyter's encoder does, would send a data frame as just
+    # its column names
+    with pytest.raises(TypeError, match="DataFrame"):
+        await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
+
+
 class Point(NamedTuple):
     x: int
     y: int
@@ -117,14 +143,12 @@ class Point(NamedTuple):
     [
         ({1: "a"}, {"1": "a"}),
         (2**70, 1180591620717411303424),
-        (np.float64(1.5), 1.5),
         (Point(1, 2), [1, 2]),
         ("\ud800", "\ud800"),
     ],
     ids=[
         "non-str key",
         "int beyond 64 bits",
-        "float subclass",
         "namedtuple",
         "lone surrogate",
     ],

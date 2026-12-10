@@ -328,9 +328,12 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Two JSON encoders.** `encode_message()` tries `orjson` first: `NaN` and
   `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
   encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
-  rows) is embedded as it is. Values `orjson` rejects but stdlib `json` accepts
-  (non-`str` dict keys, ints beyond 64 bits, `float` subclasses such as
-  `numpy.float64`, named tuples, lone surrogates) send the whole message through
+  rows) is embedded as it is. Its `json_default()` hook turns number types
+  (`numpy.int64`, `numpy.float64`) into `int`/`float`, like Jupyter's
+  `json_default` (which shinywidgets copies), but deliberately not iterables
+  into lists, which would send a pandas `DataFrame` as its column names. Values
+  `orjson` rejects but stdlib `json` accepts (non-`str` dict keys, ints beyond
+  64 bits, named tuples, lone surrogates) send the whole message through
   `json.dumps`, where `NaN` is still emitted as a bare `NaN` that the browser
   can't parse. Don't hand a `Fragment` to anything but `encode_message()` or
   `orjson.dumps()`.

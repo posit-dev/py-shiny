@@ -7,6 +7,7 @@ import dataclasses
 import enum
 import functools
 import json
+import numbers
 import os
 import re
 import sys
@@ -2489,23 +2490,31 @@ def encode_message(message: dict[str, object]) -> str:
 
     `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
     (JSON that is already encoded) as they are. It rejects some values that `json`
-    accepts (non-`str` dict keys, integers beyond 64 bits, `float` subclasses such as
-    `numpy.float64`, named tuples, lone surrogates), so those messages fall back to
-    `json`.
+    accepts (non-`str` dict keys, integers beyond 64 bits, named tuples, lone
+    surrogates), so those messages fall back to `json`.
     """
     try:
-        return orjson.dumps(message).decode()
+        return orjson.dumps(message, default=json_default).decode()
     except orjson.JSONEncodeError:
-        return json.dumps(message, default=decode_fragment)
+        return json.dumps(message, default=json_default)
 
 
-def decode_fragment(value: object) -> object:
+def json_default(value: object) -> object:
     """
-    `json.dumps(default=)` hook for `orjson.Fragment`, whose contents only `orjson` can
-    read back.
+    `default=` hook for both encoders in `encode_message()`.
+
+    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
+    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
+    doesn't turn iterables into lists, which would send a data frame as just its
+    column names.
     """
+    # Only stdlib `json` gets here with a `Fragment`; `orjson` embeds it itself
     if isinstance(value, orjson.Fragment):
         return orjson.loads(orjson.dumps(value))
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 

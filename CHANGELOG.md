@@ -53,7 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes
 
-* A `float` that is `NaN` or infinite is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error. This doesn't apply to a message that also holds a value only Python's built-in `json` module can encode, such as a NumPy float (`numpy.float64("nan")`), a dict with non-string keys, or an integer beyond 64 bits; such a message is encoded as before, `NaN` included (#2614).
+* A `NaN` or infinite number, including a NumPy float, is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error. A message that also holds a dict with non-string keys or an integer beyond 64 bits is still encoded the old way (#2614).
+
+* Passing a NumPy integer, such as `df["x"].sum()`, to an input update like `ui.update_numeric()`, or in `session.send_custom_message()`, no longer fails with `TypeError: Object of type int64 is not JSON serializable` (#2614).
 
 * Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642).
 
