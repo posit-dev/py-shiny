@@ -116,6 +116,15 @@ mode, code editor, submit textarea, file, navsets (`_navs.py`), accordion,
 sidebar, and toolbar. Not restored: `input_password` (never bookmarked),
 action/task buttons.
 
+`ui.update_selectize(server=True)` is the one updater that reads restored
+values: with `selected=None` it falls back to the session's restore context
+(`_restored_selectize_value()` in `shiny/ui/_input_update.py`), because the
+page's `choices=[]` has no option to mark as selected. It only does so before
+`RestoreContext._flushed` is set (the end of the session's first cycle), since
+values nobody read stay available after that and a later first call must not
+replace the user's picks. Values that aren't strings or aren't in the new
+choices are dropped.
+
 File inputs (`ui.input_file`): the restored value is put into a `data-restore`
 attribute; the client sends it back typed `shiny.file`, whose handler in
 `shiny/input_handler.py` copies files from the restore dir (via
@@ -132,6 +141,13 @@ Register with `session.input.set_serializer(id, fn)`, where
 - `shiny.password` input handler → `serializer_unserializable` (never saved).
 - `uploadEnd` in `AppSession` and the `shiny.file` handler →
   `serializer_file_input` (copies files into `state_dir`, stores basenames).
+  It's registered as `functools.partial(serializer_file_input,
+  owns=<FileUploadManager>.owns)` and refuses to copy a file the session didn't
+  write; `owns` reads the live set, so later uploads and restores count. It
+  returns copies of the file-info dicts so the live input keeps its full paths,
+  and returns `None` for a reset (`None`) file input. The `shiny.file` handler
+  records each restored copy with `add_owned_path()` so a restored session can
+  be bookmarked again.
 
 Input handlers receive the root `AppSession` and the fully resolved id, so these
 land in the root `Inputs._serializers`, which is what `_serialize()` reads.
@@ -183,7 +199,15 @@ wait:
   proxy destroy.
 - Every `SessionProxy` (nested included) gets a `BookmarkProxy` registered
   directly on the root `AppSession`'s `BookmarkApp`, with the full namespace.
-- Proxy hooks lazily register one forwarding callback on the root.
+- Proxy hooks lazily register one `_scoped_on_*` method on the root per hook, and
+  store its cancel function in `_root_hooks`, keyed by the module's
+  `AsyncCallbacks` for that hook (`_root_hook_register()`). Cancelling the
+  module's last callback for that hook or destroying the module removes it.
+  Destroy also clears the module's four callback lists, since nothing runs them
+  once the root hooks are gone. After destroy, `_destroyed` makes new
+  registrations a no-op (no module callback, no root hook) that warns, unless the
+  session has closed (close destroys every module). A module re-created with the
+  same id gets a new `SessionProxy` and `BookmarkProxy`, so it is unaffected.
   `_scoped_on_bookmark` gives module callbacks unprefixed `values` (copied back
   with the namespace) and a `dir` subfolder `root.dir / ns`. Restore callbacks
   get `RestoreState._state_within_namespace(prefix)` with unprefixed
@@ -211,7 +235,7 @@ wait:
   [concurrencyTesting.md](concurrencyTesting.md)).
 - Playwright: `tests/playwright/shiny/bookmark/` — `callbacks/`, `dir/`
   (per-app and global dir fns), `modal/`, `modules/` (core, express, recursive;
-  url and server via `SHINY_BOOKMARK_STORE`), `chat/`. Per-input apps under
+  url and server via `SHINY_BOOKMARK_STORE`), `chat/`, `selectize_server/`. Per-input apps under
   `tests/playwright/ai_generated_apps/bookmark/`.
 - Use `utils.bookmark_utils.load_bookmark_url(page)` instead of `page.reload()`:
   Firefox restores form values on reload and masks restore bugs.
@@ -230,6 +254,11 @@ wait:
   requires a `ResolvedId`. Trust the code.
 - A static (non-callable) `ui` with bookmarking enabled raises at `App()`
   construction.
+- Saved dates and datetimes are ISO strings after JSON decoding. Sliders must
+  convert them to numeric timestamps before rendering, including each endpoint
+  of a range; `_input_slider._decode_bookmarked_value()` decodes them before
+  `_as_numeric()` applies the usual UTC timestamp conversion. A restored range
+  without exactly two values falls back to the slider's default.
 - Custom `input_bookmark_button(id=...)` (multiple buttons or inside a module)
   is not wired up: exclude the id and add your own effect calling
   `session.bookmark()`.

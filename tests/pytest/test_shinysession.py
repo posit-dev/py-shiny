@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 import numpy as np
 import orjson
+import pandas as pd
 import pytest
 
 from shiny import App, Inputs, Outputs, Session, module, ui
@@ -27,6 +28,97 @@ def test_stub_session_user_groups():
     stub = ExpressStubSession()
     assert stub.user is None
     assert stub.groups is None
+
+
+def test_stub_session_user_data():
+    stub = ExpressStubSession()
+    assert stub.user_data == {}
+    stub.user_data["token"] = "abc"
+    assert stub.user_data["token"] == "abc"
+
+
+@pytest.mark.asyncio
+async def test_session_user_data():
+    """`session.user_data` is a plain per-session dict, shared with module sessions."""
+    captured: dict[str, object] = {}
+
+    @module.server
+    def mod(input: Inputs, output: Outputs, session: Session):
+        # The module session shares the root session's dict (not a copy).
+        session.user_data["from_module"] = 1
+        captured["mod_user_data"] = session.user_data
+
+    def server(input: Inputs, output: Outputs, session: Session):
+        session.user_data["from_root"] = 2
+        mod("m")
+        captured["root_user_data"] = session.user_data
+
+    conn = MockConnection()
+    sess = App(ui.TagList(), server)._create_session(conn)
+
+    async def mock_client():
+        conn.cause_receive('{"method":"init","data":{}}')
+        conn.cause_disconnect()
+
+    await asyncio.gather(mock_client(), sess._run())
+
+    assert captured["root_user_data"] == {"from_root": 2, "from_module": 1}
+    # Same object, so writes via one session are visible via the other.
+    assert captured["mod_user_data"] is captured["root_user_data"]
+
+
+@pytest.mark.asyncio
+async def test_module_session_user_data_is_not_reassignable():
+    """Reassigning `user_data` from a module would silently detach it from the root."""
+    captured: dict[str, Session] = {}
+
+    @module.server
+    def mod(input: Inputs, output: Outputs, session: Session):
+        captured["mod"] = session
+
+    def server(input: Inputs, output: Outputs, session: Session):
+        captured["root"] = session
+        mod("m")
+
+    conn = MockConnection()
+    sess = App(ui.TagList(), server)._create_session(conn)
+
+    async def mock_client():
+        conn.cause_receive('{"method":"init","data":{}}')
+        conn.cause_disconnect()
+
+    await asyncio.gather(mock_client(), sess._run())
+
+    with pytest.raises(AttributeError):
+        # Deliberately assigning to a read-only property to check the runtime error.
+        captured["mod"].user_data = {}  # pyright: ignore[reportAttributeAccessIssue]
+
+    captured["root"].user_data["k"] = 1
+    assert captured["mod"].user_data == {"k": 1}
+
+
+@pytest.mark.asyncio
+async def test_session_user_data_available_in_on_ended():
+    """Resources stashed in `user_data` can be cleaned up from `on_ended`."""
+    ended_with: list[object] = []
+
+    def server(input: Inputs, output: Outputs, session: Session):
+        session.user_data["conn"] = "open"
+
+        @session.on_ended
+        def _():
+            ended_with.append(session.user_data.get("conn"))
+
+    conn = MockConnection()
+    sess = App(ui.TagList(), server)._create_session(conn)
+
+    async def mock_client():
+        conn.cause_receive('{"method":"init","data":{}}')
+        conn.cause_disconnect()
+
+    await asyncio.gather(mock_client(), sess._run())
+
+    assert ended_with == ["open"]
 
 
 @pytest.mark.asyncio
@@ -111,6 +203,31 @@ async def test_send_message_embeds_pre_encoded_json():
     )
 
     assert strict_json_loads(text) == {"values": {"df": {"data": [[1, "a"], [2, "b"]]}}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_numpy_scalars_are_plain_numbers():
+    # e.g. `ui.update_numeric(value=df["x"].sum())`
+    text = await sent_text(
+        {"custom": {"x": [np.int64(2), np.float64(1.5), np.float64("nan")]}}
+    )
+
+    assert strict_json_loads(text) == {"custom": {"x": [2, 1.5, None]}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_numpy_scalar_beside_stdlib_only_value():
+    text = await sent_text({"custom": {"x": [np.int64(2), 2**70]}})
+
+    assert strict_json_loads(text) == {"custom": {"x": [2, 1180591620717411303424]}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_iterable_is_not_listified():
+    # Listifying iterables, as Jupyter's encoder does, would send a data frame as just
+    # its column names
+    with pytest.raises(TypeError, match="DataFrame"):
+        await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
 
 
 class Point(NamedTuple):
@@ -301,6 +418,16 @@ async def test_send_message_encodes_values_the_stdlib_encoder_rejects(
     text = await sent_text({"custom": {"x": value}})
 
     assert strict_json_loads(text) == {"custom": {"x": want}}
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_embeds_fragment_as_object():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    await sess.send_custom_message("x", orjson.Fragment(b'{"a":[1,2]}'))
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
 
 
 class RecordingConnection(MockConnection):

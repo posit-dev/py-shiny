@@ -380,6 +380,72 @@ async def test_isolate_prevents_dependency():
     assert o._exec_count == 2
 
 
+@pytest.mark.asyncio
+async def test_isolate_invalidates_its_context_on_exit():
+    # Matches R's isolate()
+    v = Value(1)
+    invalidated: List[str] = []
+
+    with isolate():
+        v()
+        reactive_core.get_current_context().on_invalidate(
+            lambda: invalidated.append("read")
+        )
+        assert invalidated == []
+    assert invalidated == ["read"]
+
+    # Also for a `with isolate():` body that reads nothing, and for one that raises
+    with isolate():
+        reactive_core.get_current_context().on_invalidate(
+            lambda: invalidated.append("no read")
+        )
+    assert invalidated == ["read", "no read"]
+
+    with pytest.raises(ValueError):
+        with isolate():
+            reactive_core.get_current_context().on_invalidate(
+                lambda: invalidated.append("error")
+            )
+            raise ValueError("boom")
+    assert invalidated == ["read", "no read", "error"]
+
+
+@pytest.mark.asyncio
+async def test_isolate_leaves_nothing_registered_on_what_it_reads():
+    v = Value(1)
+
+    @calc()
+    def r():
+        return v() + 10
+
+    for _ in range(3):
+        with isolate():
+            v()
+            r()
+
+    # The calc's own run depends on `v`; the isolated reads don't
+    assert len(v._value_dependents._dependents) == 1
+    assert len(r._dependents._dependents) == 0
+
+
+@pytest.mark.asyncio
+async def test_event_leaves_nothing_registered_on_what_it_reads():
+    # @event runs its function in isolate(), so every @event effect depends on this
+    trigger = Value(0)
+    v = Value(1)
+
+    @effect()
+    @event(trigger)
+    def _():
+        v()
+
+    for i in range(1, 4):
+        trigger.set(i)
+        await flush()
+
+    assert len(v._value_dependents._dependents) == 0
+
+
 # ======================================================================
 # async isolate
 # ======================================================================

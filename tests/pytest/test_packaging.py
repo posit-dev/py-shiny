@@ -37,14 +37,14 @@ SKILLS_DIR = PACKAGE_DIR / ".agents" / "skills"
 ROUTER_SKILL_DIR = SKILLS_DIR / "shiny-for-python"
 
 # Bounds on the number of files in the wheel, as a tripwire for packaging
-# changes that add or drop files wholesale. As of #2435 the wheel holds ~975
-# files. The ceiling keeps #2125 from regressing (before the `api-examples`
-# exclusions the wheel held ~1490); the floor catches a broken include glob
-# dropping an asset tree. Moving either bound is fine -- do it deliberately,
-# after checking `sorted(Counter(n.split("/")[1] for n in names).items())` for
-# what changed.
-WHEEL_FILE_COUNT_MIN = 850
-WHEEL_FILE_COUNT_MAX = 1100
+# changes that add or drop files wholesale. The wheel holds ~880 files, after
+# leaving out `api-examples` (it held ~1490 before) and unused vendored assets
+# (datepicker locales, showcase mode, old chat bundles). The ceiling keeps
+# #2125 from regressing; the floor catches a broken include glob dropping an
+# asset tree. Moving either bound is fine -- do it deliberately, after checking
+# `sorted(Counter(n.split("/")[1] for n in names).items())` for what changed.
+WHEEL_FILE_COUNT_MIN = 800
+WHEEL_FILE_COUNT_MAX = 950
 
 
 def unbuildable_reason() -> str | None:
