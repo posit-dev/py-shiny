@@ -333,14 +333,17 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
   `numpy.float64` `NaN` also becomes `null`; named tuples become lists.
   Iterables are deliberately not turned into lists, which would send a pandas
-  `DataFrame` as its column names. When `orjson` still rejects something (dict keys
-  that are not exactly `str`, ints beyond 64 bits, lone surrogates),
-  `encode_value()` encodes each item of the enclosing `dict`/`list` on its own
-  and turns the keys into `str` as `json` would (`json_key()`). Only the
-  smallest rejected value goes through `json.dumps`, and a `Fragment` never does.
-  Output ids are `ResolvedId`, a `str` subclass `orjson` rejects as a key, so
-  `_send_queued_outputs()` turns them into plain `str` keys to keep the whole
-  message to one `orjson` call. Code that reads a value with a `Fragment` in it
+  `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
+  keys that are not exactly `str` (output ids are `ResolvedId`; pandas'
+  `value_counts().to_dict()` has `int` keys) are written as `json` writes them,
+  in the same single call. It costs about 1.7x on messages with many dict keys,
+  still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
+  a `NaN` key becomes `"null"`). When `orjson` still rejects something (ints
+  beyond 64 bits, lone surrogates), `encode_value()` encodes each item of the
+  enclosing `dict`/`list` on its own. Only the smallest rejected value goes
+  through `json.dumps`, and a `Fragment` never does. The one exception is a dict
+  whose *key* is such a value: it goes through `json.dumps` whole, so a `NaN`
+  in it stays bare and a `Fragment` in it raises. Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but
   `encode_message()` or `orjson.dumps()`.

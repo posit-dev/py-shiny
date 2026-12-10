@@ -359,8 +359,8 @@ async def test_send_message_numpy_floats_and_named_tuples_in_one_pass(
 async def test_queued_outputs_are_encoded_in_one_pass(
     encode_value_calls: list[object],
 ):
-    # Output ids are `ResolvedId`; as keys, `orjson` would reject them and the
-    # message would be encoded again item by item
+    # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
+    # key, which would encode the message again item by item
     calls = encode_value_calls
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
@@ -376,6 +376,36 @@ async def test_queued_outputs_are_encoded_in_one_pass(
         "values": {"out": 1},
         "inputMessages": [],
         "errors": {"bad": {"message": "boom"}},
+    }
+
+
+@pytest.mark.asyncio
+async def test_send_message_non_str_keys_in_one_pass(
+    encode_value_calls: list[object],
+):
+    # e.g. pandas' `value_counts().to_dict()`
+    counts = {i: i for i in range(100)}
+    keys = {0: "a", None: "b", True: "c", 1.5: "d", StrColor.RED: "e"}
+
+    text = await sent_text({"custom": {"counts": counts, "keys": keys}})
+
+    assert len(encode_value_calls) == 1
+    assert strict_json_loads(text) == {
+        "custom": {
+            "counts": {str(i): i for i in range(100)},
+            "keys": {"0": "a", "null": "b", "true": "c", "1.5": "d", "red": "e"},
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_send_message_key_only_the_stdlib_encoder_accepts():
+    text = await sent_text(
+        {"custom": {"x": {2**70: 1}, "rows": orjson.Fragment(b"[1]")}}
+    )
+
+    assert strict_json_loads(text) == {
+        "custom": {"x": {"1180591620717411303424": 1}, "rows": [1]}
     }
 
 
