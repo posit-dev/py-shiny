@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `reactive.poll()` and `reactive.file_reader()` no longer check for a new value as soon as the decorator is applied; the first check now happens in the session's first reactive flush. Outputs, calcs, and effects that read the value are unaffected. Code that reads it elsewhere before then, such as inside `reactive.isolate()` directly in the server function, now raises instead of getting the value: move that read into a calc or effect. `reactive.file_reader()` also no longer raises when the decorator is applied to a missing file; the error is raised when the value is read, and clears once the file exists (#2576).
 
+* In test mode, a `@render.data_frame` output's `.snapshot_preprocess()` function now gets the rows (`value["data"]`) as already-encoded JSON, an `orjson.Fragment`, instead of a list of rows. This is part of what makes large data frames faster to send. If your function reads or edits the rows, convert them back to lists first with `orjson.loads(orjson.dumps(value["data"]))`; this also works on older versions of Shiny (#2614).
+
 ### Lifecycle changes
 
 * `reactive.invalidate_later()`'s first argument is renamed from `delay` to `delay_secs`, to make clear it's in seconds, not milliseconds. Passing `delay=` still works but is deprecated (#2604).
