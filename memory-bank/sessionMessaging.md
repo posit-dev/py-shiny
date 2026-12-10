@@ -341,11 +341,12 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   fallback: what `orjson` still rejects is either unencodable (a `set`, a
   `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
   rounds anyway; strings with lone surrogates, which aren't valid Unicode).
-  Instead, when a message fails, `encode_message_dict()` re-encodes it part by
-  part and leaves out only the smallest bad key/value pair or list item, with a
-  `SessionWarning` naming its path (e.g. `values.out`). So one bad output
-  doesn't stop the others or close the session. This retry only runs on
-  failure, so normal messages cost one `orjson` call.
+  Instead, `encode_message_dict()` encodes each top-level value of the message
+  (`values`, `errors`, `inputMessages`, `custom`) on its own and joins them as
+  `orjson.Fragment`s. A top-level value that fails is left out with a
+  `SessionWarning` naming its key, so e.g. a bad custom message doesn't stop the
+  outputs; one bad output still drops all of that update's `values`. It is
+  deliberately one level, not recursive.
   Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but

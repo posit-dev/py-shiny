@@ -2525,13 +2525,24 @@ class SessionProxy(Session):
 
 def encode_message_dict(message: dict[str, object]) -> str:
     """
-    JSON-encode a message for the client.
+    JSON-encode a message for the client, one top-level value at a time.
 
-    A key/value pair (or list item) that can't be encoded is left out, with a
-    `SessionWarning` naming it, so it doesn't stop the rest of the message, such as
-    other outputs, from reaching the browser.
+    A value that can't be encoded is left out, with a `SessionWarning` naming its
+    key, so it doesn't stop the rest of the message from reaching the browser.
     """
-    return _encode_leaving_out_bad_parts(message, path="").decode()
+    fragments: dict[str, orjson.Fragment] = {}
+    for key, value in message.items():
+        try:
+            fragments[key] = orjson.Fragment(encode_value(value))
+        except orjson.JSONEncodeError as e:
+            # `orjson` keeps the `default=` hook's clearer message as the cause
+            reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
+            warnings.warn(
+                f"Left `{key}` out of the message to the browser: {reason}",
+                SessionWarning,
+                stacklevel=2,
+            )
+    return orjson.dumps(fragments).decode()
 
 
 def encode_value(value: object) -> bytes:
@@ -2549,54 +2560,6 @@ def encode_value(value: object) -> bytes:
         value,
         default=orjson_default,
         option=orjson.OPT_NON_STR_KEYS,
-    )
-
-
-def _encode_leaving_out_bad_parts(value: object, path: str) -> bytes:
-    try:
-        return encode_value(value)
-    except orjson.JSONEncodeError as e:
-        error = e
-    # Only a failed encode gets here, so the extra passes cost nothing normally
-    if isinstance(value, dict):
-        pairs: dict[object, orjson.Fragment] = {}
-        for key, item in cast("dict[object, object]", value).items():
-            item_path = f"{path}.{key}" if path else str(key)
-            try:
-                # Checks the key on its own
-                encode_value({key: None})
-            except orjson.JSONEncodeError as e:
-                _warn_left_out(item_path, e)
-                continue
-            encoded = _encode_part(item, item_path)
-            if encoded is not None:
-                pairs[key] = orjson.Fragment(encoded)
-        return encode_value(pairs)
-    if isinstance(value, (list, tuple)):
-        items: list[orjson.Fragment] = []
-        for i, item in enumerate(cast("list[object] | tuple[object, ...]", value)):
-            encoded = _encode_part(item, f"{path}[{i}]")
-            if encoded is not None:
-                items.append(orjson.Fragment(encoded))
-        return encode_value(items)
-    raise error
-
-
-def _encode_part(value: object, path: str) -> bytes | None:
-    try:
-        return _encode_leaving_out_bad_parts(value, path)
-    except orjson.JSONEncodeError as e:
-        _warn_left_out(path, e)
-        return None
-
-
-def _warn_left_out(path: str, error: orjson.JSONEncodeError) -> None:
-    # `orjson` keeps the `default=` hook's clearer message as the cause
-    reason = error.__cause__ if isinstance(error.__cause__, TypeError) else error
-    warnings.warn(
-        f"Left `{path}` out of the message to the browser: {reason}",
-        SessionWarning,
-        stacklevel=2,
     )
 
 
