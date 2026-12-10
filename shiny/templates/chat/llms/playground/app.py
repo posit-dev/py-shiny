@@ -20,8 +20,8 @@ models = {
         "claude-opus-5-5",
         "claude-haiku-5-5",
     ],
-    "openai": ["gpt-6.1-terra", "gpt-6.1-sol"],
-    "google": ["gemini-3.7-flash"],
+    "openai": ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+    "google": ["gemini-3.8-flash"],
 }
 
 model_choices: dict[str, dict[str, str]] = {}
