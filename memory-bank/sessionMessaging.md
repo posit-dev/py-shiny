@@ -330,7 +330,9 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   rows) is embedded as it is. Values `orjson` rejects go through the
   `orjson_default()` hook: number types (`numpy.int64`, `numpy.float64`) become
   `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
-  `numpy.float64` `NaN` also becomes `null`; named tuples become lists.
+  `numpy.float64` `NaN` also becomes `null`; named tuples become lists;
+  `datetime`/`date`/`time` subclasses (pandas' `Timestamp`, which `orjson`
+  rejects) become ISO strings, and pandas' `NaT` becomes `null`.
   Iterables are deliberately not turned into lists, which would send a pandas
   `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
   keys that are not exactly `str` (output ids are `ResolvedId`; pandas'

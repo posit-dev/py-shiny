@@ -4,6 +4,7 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import enum
 import functools
 import json
@@ -2571,7 +2572,9 @@ def orjson_default(value: object) -> object:
     Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
     as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
     doesn't turn iterables into lists, which would send a data frame as just its
-    column names. Named tuples become lists, as `json` sends them.
+    column names. Named tuples become lists, as `json` sends them. Subclasses of
+    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
+    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
     """
     if isinstance(value, numbers.Integral):
         return int(value)
@@ -2580,6 +2583,11 @@ def orjson_default(value: object) -> object:
         return float(value)
     if isinstance(value, tuple):
         return list(cast("tuple[object, ...]", value))
+    if isinstance(value, (datetime.date, datetime.time)):
+        # pandas' `NaT` is the only one not equal to itself
+        if value != value:
+            return None
+        return value.isoformat()
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 

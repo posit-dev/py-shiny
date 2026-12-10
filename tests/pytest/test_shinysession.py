@@ -223,6 +223,28 @@ async def test_send_message_numpy_scalar_beside_left_out_value():
     assert strict_json_loads(text) == {"values": {"n": 2}}
 
 
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [
+        (pd.Timestamp("2024-01-02 03:04:05"), "2024-01-02T03:04:05"),
+        (pd.Timestamp("2024-01-02", tz="UTC"), "2024-01-02T00:00:00+00:00"),
+        (
+            pd.Timestamp("2024-01-02 03:04:05.123456789"),
+            "2024-01-02T03:04:05.123456789",
+        ),
+        (pd.NaT, None),
+    ],
+    ids=["naive", "utc", "nanoseconds", "NaT"],
+)
+@pytest.mark.asyncio
+async def test_send_message_pandas_timestamp(value: object, want: object):
+    # e.g. `ui.update_text(value=df["date"].max())`; a `datetime` subclass `orjson`
+    # rejects
+    text = await sent_text({"custom": {"x": value}})
+
+    assert strict_json_loads(text) == {"custom": {"x": want}}
+
+
 @pytest.mark.asyncio
 async def test_send_message_iterable_is_not_listified():
     # Listifying iterables, as Jupyter's encoder does, would send a data frame as just

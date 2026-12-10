@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
 
-* `session.send_custom_message()` and other messages to the browser now accept `datetime`, `date`, `time`, `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings (#2614).
+* `session.send_custom_message()` and other messages to the browser now accept `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null` (#2614).
 
 * On Python 3.15 and later, `import shiny` defers imports of `narwhals`, `shinychat`, and the CLI and server dependencies until first use. In a warm-cache benchmark on CPython 3.15.0, `import shiny` took about 140 ms, down from 310 ms (#2564).
 
