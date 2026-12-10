@@ -1847,8 +1847,9 @@ class AppSession(Session):
         type: str,
         message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
-        if not isinstance(message, (dict, orjson.Fragment)):
-            # The encoders only take `dict`s, e.g. not a `MappingProxyType`
+        if isinstance(message, Mapping) and not isinstance(message, dict):
+            # The encoders only take `dict`s, e.g. not a `MappingProxyType`. Other
+            # values pass through: shinywidgets sends an already-encoded `str`.
             message = dict(message)
         await self._send_message({"custom": {type: message}})
 

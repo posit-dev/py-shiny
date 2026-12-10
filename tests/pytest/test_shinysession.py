@@ -480,6 +480,20 @@ async def test_send_custom_message_accepts_any_mapping():
     ]
 
 
+@pytest.mark.asyncio
+async def test_send_custom_message_passes_str_through():
+    # shinywidgets encodes its own JSON and sends the `str`; its JavaScript handler
+    # calls `JSON.parse()` on it
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    shinywidgets_message: object = '{"a":1}'
+    await sess.send_custom_message("x", shinywidgets_message)  # type: ignore
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {"custom": {"x": '{"a":1}'}}
+
+
 class RecordingConnection(MockConnection):
     def __init__(self):
         super().__init__()
