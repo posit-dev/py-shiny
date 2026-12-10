@@ -23,7 +23,7 @@ def _upload(tmp_path: Path, job: str, content: bytes) -> dict[str, str | int]:
 
 def _save(file_info: dict[str, str | int], state_dir: Path) -> str:
     """Bookmark one uploaded file and return its saved name."""
-    saved = serializer_file_input([file_info], state_dir)
+    saved = serializer_file_input([file_info], state_dir, owns=lambda _: True)
     assert not is_unserializable(saved)
     return cast("list[dict[str, str]]", saved)[0]["datapath"]
 
