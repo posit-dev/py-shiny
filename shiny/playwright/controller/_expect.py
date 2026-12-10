@@ -136,6 +136,53 @@ def expect_locator_contains_values_in_list(
         raise e
 
 
+def assert_values_not_out_of_order(
+    *,
+    loc_items: Locator,
+    arr_name: str,
+    arr: ListPatternOrStr,
+    key: str,
+) -> None:
+    """
+    Raise a clear error when the found values match `arr` in a different order.
+
+    Only called after an ordered assertion has already failed, so the page
+    values are read once instead of waited on. Skipped when `arr` holds a
+    pattern, as a pattern can match more than one value.
+
+    Parameters
+    ----------
+    loc_items
+        Locator of every item in the container.
+    arr_name
+        The array name.
+    arr
+        The expected values.
+    key
+        The attribute that holds each item's value.
+    """
+    if not all(isinstance(item, str) for item in arr):
+        return
+
+    actual: list[str | None] = loc_items.evaluate_all(
+        "(els, key) => els.map((el) => el.getAttribute(key))", key
+    )
+    expected = [str(item) for item in arr]
+    if (
+        None in actual
+        or expected == actual
+        or sorted(expected) != sorted(item for item in actual if item is not None)
+    ):
+        return
+
+    raise AssertionError(
+        f"`{arr_name}` has the right values, but in a different order. "
+        "Values must be listed in the order they appear on the page.\n"
+        f"Expected: {expected}\n"
+        f"Found:    {actual}"
+    )
+
+
 def expect_locator_values_in_list(
     *,
     page: Page,
@@ -220,7 +267,16 @@ def expect_locator_values_in_list(
     if alt_verify:
         # Accordion has issues where the single locator assertion waits forever within playwright.
         # Perform multiple assertions until playwright fixes bug.
-        perform_multiple_assertions()
+        try:
+            perform_multiple_assertions()
+        except AssertionError:
+            assert_values_not_out_of_order(
+                loc_items=loc_container_orig.locator(loc_item),
+                arr_name=arr_name,
+                arr=arr,
+                key=key,
+            )
+            raise
         return
 
     # Find all items in set
@@ -249,6 +305,12 @@ def expect_locator_values_in_list(
         playwright_expect(loc_inputs).to_have_count(len(arr), timeout=timeout)
     except AssertionError as e:
         # Debug expectations
+        assert_values_not_out_of_order(
+            loc_items=loc_container_orig.locator(loc_item),
+            arr_name=arr_name,
+            arr=arr,
+            key=key,
+        )
         perform_multiple_assertions()
 
         # Could not find the reason why. Raising the original error.

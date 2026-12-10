@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import warnings
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Literal, Optional
 
 from .._docstring import add_example
 from .._utils import AsyncCallbacks, CancelCallback, wrap_async
+from ..otel._decorators import suppress as otel_suppress
 from ._button import BOOKMARK_ID
 from ._restore_state import RestoreState
 from ._save_state import BookmarkState
@@ -28,7 +30,29 @@ else:
     ExpressStubSession = Any
 
 
+ON_RESTORE_PRIORITY = 1000000
+"""
+Priority of the effect that invokes the `on_restore` callbacks. The session's effects
+with a lower priority run after the callbacks finish, including their async parts.
+"""
+
+
 class Bookmark(ABC):
+    """
+    A session's bookmarking interface.
+
+    Every session exposes one of these as `session.bookmark`. It controls whether
+    bookmarking is enabled (`store`), which inputs are left out of a bookmark
+    (`exclude`), and when state is saved and restored (the `on_bookmark`,
+    `on_bookmarked`, `on_restore` and `on_restored` callback registrations).
+
+    Calling the object (`await session.bookmark()`) is equivalent to
+    `await session.bookmark.do_bookmark()`: it saves the current state and, depending on `store`, updates
+    the query string or shows a modal containing the bookmark URL.
+
+    App authors do not construct this class directly. Shiny creates the appropriate
+    subclass for the session.
+    """
 
     _on_get_exclude: list[Callable[[], list[str]]]
     """Callbacks that BookmarkProxy classes utilize to help determine the list of inputs to exclude from bookmarking."""
@@ -41,7 +65,7 @@ class Bookmark(ABC):
     _on_restore_callbacks: AsyncCallbacks
     _on_restored_callbacks: AsyncCallbacks
 
-    @add_example("input_bookmark_button")
+    @add_example(example_name="input_bookmark_button")
     async def __call__(self) -> None:
         await self.do_bookmark()
 
@@ -69,7 +93,7 @@ class Bookmark(ABC):
         Possible values:
         * `"url"`: Save / reload the bookmark state in the URL.
         * `"server"`: Save / reload the bookmark state on the server.
-        * `"disable"` (default): Bookmarking is diabled.
+        * `"disable"` (default): Bookmarking is disabled.
         """
         ...
 
@@ -95,7 +119,7 @@ class Bookmark(ABC):
 
     #     await session.insert_ui(modal_with_url(url))
 
-    @add_example("bookmark_callbacks")
+    @add_example(example_name="bookmark_callbacks")
     def on_bookmark(
         self,
         callback: (
@@ -113,11 +137,11 @@ class Bookmark(ABC):
         callback
             The callback function to call when the session is bookmarked.
             This method should accept a single argument, which is a
-            :class:`~shiny.bookmark._bookmark.ShinySaveState` object.
+            :class:`~shiny.bookmark.BookmarkState` object.
         """
         return self._on_bookmark_callbacks.register(wrap_async(callback))
 
-    @add_example("bookmark_callbacks")
+    @add_example(example_name="bookmark_callbacks")
     def on_bookmarked(
         self,
         callback: Callable[[str], None] | Callable[[str], Awaitable[None]],
@@ -148,6 +172,12 @@ class Bookmark(ABC):
         Registers a function that will be called just before restoring state.
 
         This callback will be executed **before** the bookmark state is restored.
+        The session's effects and outputs with a priority below 1000000 (the default
+        is 0) start to run only after all `on_restore` callbacks have finished,
+        including the awaited parts of async callbacks. Because those effects wait,
+        an async callback must not await anything that one of them produces (such
+        as an extended task's result or a value set by an effect); the callback
+        would wait forever.
         """
         return self._on_restore_callbacks.register(wrap_async(callback))
 
@@ -267,9 +297,7 @@ class Bookmark(ABC):
         # (scrollHeight will be reported as zero). The shown listener selects the
         # text; it's needed because because selection has to be done after the fade-
         # in is completed.
-        modal_js = tags.script(
-            textwrap.dedent(
-                """
+        modal_js = tags.script(textwrap.dedent("""
             $('#shiny-modal').
                 one('show.bs.modal', function() {
                 setTimeout(function() {
@@ -289,9 +317,7 @@ class Bookmark(ABC):
                     return 'Press Ctrl-C to copy.';
                 }
             });
-            """
-            )
-        )
+            """))
 
         url_modal = modal(
             tags.textarea(
@@ -329,6 +355,9 @@ class BookmarkApp(Bookmark):
         super().__init__()
 
         self._root_session = root_session
+        # Resolved when the `on_restore` callbacks have finished (see
+        # `_create_effects()`).
+        self._restore_done: Optional[asyncio.Future[None]] = None
 
         # # Do not set it to avoid supporting a `None` type.
         # # Instead, only use it after it's been set.
@@ -353,6 +382,15 @@ class BookmarkApp(Bookmark):
         This should only be done within the `init` websocket message.
         """
         self._restore_context_value = restore_context
+
+    def _restore_gate(self, priority: int) -> Optional[asyncio.Future[None]]:
+        """
+        Return the future that an effect with `priority` must wait on before it runs,
+        or `None` if it can run now.
+        """
+        if priority >= ON_RESTORE_PRIORITY:
+            return None
+        return self._restore_done
 
     def _create_effects(self) -> None:
         """
@@ -379,32 +417,42 @@ class BookmarkApp(Bookmark):
             # Fires when the bookmark button is clicked.
             @reactive.effect
             @reactive.event(root_session.input[BOOKMARK_ID])
+            @otel_suppress
             async def _():
                 await root_session.bookmark()
 
             # If there was an error initializing the current restore context, show
             # notification in the client.
             @reactive.effect
+            @otel_suppress
             def init_error_message():
                 if self._restore_context and self._restore_context._init_error_msg:
+                    # Keep the detail server-side (it is logged by
+                    # `RestoreContext.from_query_string`): the message can echo
+                    # client-supplied input and resolved server paths.
                     notification_show(
-                        f"Error in RestoreContext initialization: {self._restore_context._init_error_msg}",
+                        "Error restoring bookmarked state.",
                         duration=None,
                         type="error",
                         session=root_session,
                     )
 
             # Run the on_restore function at the beginning of the flush cycle, but after
-            # the server function has been executed.
-            @reactive.effect(priority=1000000)
-            async def invoke_on_restore_callbacks():
+            # the server function has been executed. A flush doesn't wait for an
+            # effect's async part, so the session's other effects wait on
+            # `_restore_done` instead (see `_restore_gate()`). Unlike R, whose
+            # `onRestore()` callbacks are synchronous, callbacks can be async.
+            restore_done: asyncio.Future[None] = (
+                asyncio.get_running_loop().create_future()
+            )
+            self._restore_done = restore_done
+
+            async def invoke_callbacks() -> None:
                 if self._on_restore_callbacks.count() == 0:
                     return
 
                 with session_context(root_session):
-
                     try:
-                        # ?withLogErrors
                         with reactive.isolate():
                             if self._restore_context and self._restore_context.active:
                                 restore_state = self._restore_context.as_state()
@@ -419,6 +467,17 @@ class BookmarkApp(Bookmark):
                             duration=None,
                             type="error",
                         )
+
+            @reactive.effect(priority=ON_RESTORE_PRIORITY)
+            @otel_suppress
+            async def invoke_on_restore_callbacks():
+                try:
+                    await invoke_callbacks()
+                finally:
+                    # Also when the run is cancelled; `invoke_callbacks()` handles
+                    # the callbacks' errors.
+                    if not restore_done.done():
+                        restore_done.set_result(None)
 
             # Run the on_restored function after the flush cycle completes and
             # information is sent to the client.
@@ -436,7 +495,7 @@ class BookmarkApp(Bookmark):
                     except Exception as e:
                         warnings.warn(
                             f"Error calling on_restored callback: {e}",
-                            stacklevel=1,
+                            stacklevel=2,
                         )
                         notification_show(
                             f"Error calling on_restored callback: {e}",
@@ -480,8 +539,6 @@ class BookmarkApp(Bookmark):
         if self.store == "disable":
             return None
 
-        # ?withLogErrors
-        from ..bookmark._bookmark import BookmarkState
         from ..session import session_context
 
         async def root_state_on_save(state: BookmarkState) -> None:
@@ -551,22 +608,17 @@ class BookmarkApp(Bookmark):
                 with session_context(self._root_session):
                     await self._on_bookmarked_callbacks.invoke(full_url)
             else:
-                # Barret:
-                # This action feels weird. I don't believe it should occur
-                # Instead, I believe it should update the query string and set the user's clipboard with a UI notification in the corner.
+                # TODO: Consider improving default bookmarking UX
+                # Currently shows modal dialog, but could instead update query string
+                # and copy to clipboard with a non-blocking notification
                 with session_context(self._root_session):
                     await self.show_bookmark_url_modal(full_url)
 
         except Exception as e:
-            msg = f"Error bookmarking state: {e}"
-            from ..ui._notification import notification_show
+            from ..types import NotifyException
 
-            notification_show(
-                msg,
-                duration=None,
-                type="error",
-                session=self._root_session,
-            )
+            msg = f"Error bookmarking state: {str(e)}"
+            raise NotifyException(msg) from e
 
 
 class BookmarkProxy(Bookmark):
@@ -589,25 +641,83 @@ class BookmarkProxy(Bookmark):
         self._proxy_session = session_proxy
         self._root_session = session_proxy._root_session
 
+        self._root_hooks: dict[AsyncCallbacks, CancelCallback] = {}
+        """
+        One callback per hook, registered on the root session while this module has
+        callbacks for that hook. Keyed by the module's callbacks for that hook; values
+        cancel the root registration.
+        """
+
+        self._destroyed = False
+        """
+        Whether the module has been destroyed. A destroyed module registers no new
+        callbacks, since they would never run and nothing would remove their root
+        hooks.
+        """
+
         # Be sure root bookmark has access to proxy's excluded values
-        self._root_bookmark._on_get_exclude.append(
-            lambda: [str(self._ns(name)) for name in self.exclude]
-        )
+        def exclude_cb() -> list[str]:
+            return [str(self._ns(name)) for name in self.exclude]
 
-        # Note: This proxy bookmark class will not register a handler (`on_bookmark`,
-        # `on_bookmarked`, `on_restore`, `on_restored`) until one is requested either by
-        # the app author or a sub-proxy bookmark class
-        # These function are utilized
+        self._root_bookmark._on_get_exclude.append(exclude_cb)
 
-    @property
-    def _ns_prefix(self) -> str:
-        return str(self._ns + self._ns._sep)
+        def on_destroy() -> None:
+            self._destroyed = True
+            self._root_bookmark._on_get_exclude.remove(exclude_cb)
+            for cancel_root_hook in self._root_hooks.values():
+                cancel_root_hook()
+            self._root_hooks.clear()
+            # Nothing runs these once the root hooks are gone; drop them so the
+            # module doesn't keep them (and what they capture) alive.
+            for callbacks in (
+                self._on_bookmark_callbacks,
+                self._on_bookmarked_callbacks,
+                self._on_restore_callbacks,
+                self._on_restored_callbacks,
+            ):
+                callbacks.clear()
+
+        session_proxy.on_destroy(on_destroy)
+
+    def _root_hook_register(
+        self,
+        callbacks: AsyncCallbacks,
+        register_on_root: Callable[[Callable[..., Awaitable[None]]], CancelCallback],
+        scoped_callback: Callable[..., Awaitable[None]],
+        callback: Callable[..., None] | Callable[..., Awaitable[None]],
+    ) -> CancelCallback:
+        if self._destroyed:
+            # Session close destroys every module, so work that outlives the
+            # connection may still register here; that isn't an app bug.
+            if self._root_session._is_closed():
+                return lambda: None
+
+            warnings.warn(
+                f"Module `{self._ns}` was destroyed, so this bookmark callback "
+                "was not registered.",
+                stacklevel=3,
+            )
+            return lambda: None
+
+        if callbacks not in self._root_hooks:
+            self._root_hooks[callbacks] = register_on_root(scoped_callback)
+
+        cancel_registration = callbacks.register(wrap_async(callback))
+
+        def cancel_wrapper() -> None:
+            cancel_registration()
+
+            # When the module has no callbacks left for this hook, remove from root
+            if callbacks.count() == 0:
+                cancel_root_hook = self._root_hooks.pop(callbacks, None)
+                if cancel_root_hook is not None:
+                    cancel_root_hook()
+
+        return cancel_wrapper
 
     # The goal of this method is to save the scope's values. All namespaced inputs
     # will already exist within the `root_state`.
     async def _scoped_on_bookmark(self, root_state: BookmarkState) -> None:
-        from ..bookmark._bookmark import BookmarkState
-
         scoped_state = BookmarkState(
             input=self._proxy_session.input,
             exclude=self.exclude,
@@ -645,33 +755,54 @@ class BookmarkProxy(Bookmark):
                     raise ValueError("All scope values must be named.")
                 root_state.values[str(self._ns(key))] = value
 
+    async def _scoped_on_bookmarked(self, url: str) -> None:
+        from ..session import session_context
+
+        with session_context(self._proxy_session):
+            await self._on_bookmarked_callbacks.invoke(url)
+
+    async def _scoped_on_restore(self, restore_state: RestoreState) -> None:
+        await self._scoped_invoke_restore_state(
+            self._on_restore_callbacks, restore_state
+        )
+
+    async def _scoped_on_restored(self, restore_state: RestoreState) -> None:
+        await self._scoped_invoke_restore_state(
+            self._on_restored_callbacks, restore_state
+        )
+
+    async def _scoped_invoke_restore_state(
+        self, callbacks: AsyncCallbacks, restore_state: RestoreState
+    ) -> None:
+        from ..session import session_context
+
+        scoped_restore_state = restore_state._state_within_namespace(self._ns)
+        with session_context(self._proxy_session):
+            await callbacks.invoke(scoped_restore_state)
+
     def on_bookmark(
         self,
         callback: (
             Callable[[BookmarkState], None] | Callable[[BookmarkState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-        if self._on_bookmark_callbacks.count() == 0:
-            # Register a proxy callback on the parent session
-            self._root_bookmark.on_bookmark(self._scoped_on_bookmark)
-        return super().on_bookmark(callback)
+        return self._root_hook_register(
+            self._on_bookmark_callbacks,
+            self._root_bookmark.on_bookmark,
+            self._scoped_on_bookmark,
+            callback,
+        )
 
     def on_bookmarked(
         self,
         callback: Callable[[str], None] | Callable[[str], Awaitable[None]],
     ) -> CancelCallback:
-        if self._on_bookmarked_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_bookmarked
-            async def scoped_on_bookmarked(url: str) -> None:
-                if self._on_bookmarked_callbacks.count() == 0:
-                    return
-                with session_context(self._proxy_session):
-                    await self._on_bookmarked_callbacks.invoke(url)
-
-        return super().on_bookmarked(callback)
+        return self._root_hook_register(
+            self._on_bookmarked_callbacks,
+            self._root_bookmark.on_bookmarked,
+            self._scoped_on_bookmarked,
+            callback,
+        )
 
     def on_restore(
         self,
@@ -679,24 +810,12 @@ class BookmarkProxy(Bookmark):
             Callable[[RestoreState], None] | Callable[[RestoreState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-
-        if self._on_restore_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_restore
-            async def scoped_on_restore(restore_state: RestoreState) -> None:
-                if self._on_restore_callbacks.count() == 0:
-                    return
-
-                scoped_restore_state = restore_state._state_within_namespace(
-                    self._ns_prefix
-                )
-
-                with session_context(self._proxy_session):
-                    await self._on_restore_callbacks.invoke(scoped_restore_state)
-
-        return super().on_restore(callback)
+        return self._root_hook_register(
+            self._on_restore_callbacks,
+            self._root_bookmark.on_restore,
+            self._scoped_on_restore,
+            callback,
+        )
 
     def on_restored(
         self,
@@ -704,24 +823,12 @@ class BookmarkProxy(Bookmark):
             Callable[[RestoreState], None] | Callable[[RestoreState], Awaitable[None]]
         ),
     ) -> CancelCallback:
-
-        if self._on_restored_callbacks.count() == 0:
-            from ..session import session_context
-
-            # Register a proxy callback on the parent session
-            @self._root_bookmark.on_restored
-            async def scoped_on_restored(restore_state: RestoreState) -> None:
-                if self._on_restored_callbacks.count() == 0:
-                    return
-
-                scoped_restore_state = restore_state._state_within_namespace(
-                    self._ns_prefix
-                )
-
-                with session_context(self._proxy_session):
-                    await self._on_restored_callbacks.invoke(scoped_restore_state)
-
-        return super().on_restored(callback)
+        return self._root_hook_register(
+            self._on_restored_callbacks,
+            self._root_bookmark.on_restored,
+            self._scoped_on_restored,
+            callback,
+        )
 
     @property
     def store(self) -> BookmarkStore:

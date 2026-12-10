@@ -5,11 +5,12 @@ __all__ = ("input_task_button",)
 from functools import partial
 from typing import Callable, Optional, TypeVar, cast, overload
 
-from htmltools import HTML, Tag, TagAttrValue, TagChild, css, tags
+from htmltools import HTML, Tag, TagAttrs, TagAttrValue, TagChild, css, tags
 
 from .._docstring import add_example
 from .._typing_extensions import ParamSpec
 from ..module import resolve_id
+from ..otel._decorators import suppress as otel_suppress
 from ..reactive._extended_task import ExtendedTask
 from ..reactive._reactives import effect
 from ..types import MISSING, MISSING_TYPE
@@ -24,7 +25,7 @@ spinner_icon = """<svg class="py-shiny-spin" viewBox="0 0 512 512" preserveAspec
 </svg>"""
 
 
-@add_example(ex_dir="../api-examples/extended_task")
+@add_example(example_name="extended_task")
 def input_task_button(
     id: str,
     label: TagChild,
@@ -51,20 +52,20 @@ def input_task_button(
 
     In some advanced use cases, it may be necessary to keep a task button in its busy
     state even after the normal reactive processing has completed. Calling
-    :func:`~shiny.ui.update_task_button(id, state = "busy")` from the server will opt
-    out of any currently pending reset for a specific task button. After doing so, the
-    button can be re-enabled by calling ``update_task_button(id, state = "ready")``
-    after each click's work is complete.
+    :func:`~shiny.ui.update_task_button` with ``state="busy"`` from the server will
+    opt out of any currently pending reset for a specific task button. After doing
+    so, the button can be re-enabled by calling
+    ``update_task_button(id, state="ready")`` after each click's work is complete.
 
-    You can also pass an explicit ``auto_reset = FALSE`` to ``input_task_button()``,
+    You can also pass an explicit ``auto_reset=False`` to ``input_task_button()``,
     which means that button will _never_ be automatically re-enabled and will require
-    ``update_task_button(id, state = "ready")`` to be called each time.
+    ``update_task_button(id, state="ready")`` to be called each time.
 
     Note that, as a general rule, Shiny's ``update`` family of functions do not take
     effect at the instant that they are called, but are held until the end of the
     current reactive cycle. So if you have many different reactive calculations and
     outputs, you don't have to be too careful about when you call
-    ``update_task_button(id, state = "ready")``, as the button on the client will not
+    ``update_task_button(id, state="ready")``, as the button on the client will not
     actually re-enable until the same moment that all of the updated outputs
     simultaneously sent to the client.
 
@@ -124,10 +125,17 @@ def input_task_button(
     if icon_busy is MISSING:
         icon_busy = HTML(spinner_icon)
 
-    css_class = "bslib-task-button" + f" btn btn-{type}" if type is not None else ""
+    css_class = "bslib-task-button"
+    if type is not None:
+        css_class += f" btn btn-{type}"
 
+    button_attrs: TagAttrs = {
+        "class": css_class,
+        "style": css(width=width),
+        "data-auto-reset": auto_reset,
+    }
     return tags.button(
-        {"class": css_class, "style": css(width=width), "data-auto-reset": auto_reset},
+        button_attrs,
         Tag(
             "bslib-switch-inline",
             tags.span(
@@ -194,7 +202,7 @@ def bind_task_button(
 
     Parameters
     ----------
-    id
+    button_id
         ID of the task button to bind to.
     """
 
@@ -213,6 +221,7 @@ def bind_task_button(
     button_id = resolve_id(button_id)
 
     @effect(priority=1000)
+    @otel_suppress
     def effect_sync_button():
         if task.status() == "running":
             update_task_button(button_id, state="busy")

@@ -3,18 +3,16 @@ import pandas as pd
 from shiny import App, Inputs, reactive, render, ui
 
 app_ui = ui.page_fluid(
-    ui.markdown(
-        """
+    ui.markdown("""
     ## Description
 
     When you add a row, click on it and click the clear button you get:
 
 
-    """
-    ),
+    """),
     ui.input_action_button("add_row", "Add row"),
     ui.input_action_button("clear_table", "Clear table"),
-    ui.output_text_verbatim("number_of_selected_rows"),
+    ui.output_code("number_of_selected_rows"),
     ui.output_data_frame("df1"),
 )
 
@@ -35,7 +33,7 @@ def server(input: Inputs):
         )
         df.set(new_df)
 
-    @render.text
+    @render.code
     def number_of_selected_rows():
         df_selected = df1.data_view(selected=True)
         return f"Selected rows: {len(df_selected)}"

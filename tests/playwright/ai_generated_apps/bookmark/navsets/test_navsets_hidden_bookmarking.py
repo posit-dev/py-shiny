@@ -1,7 +1,8 @@
-from typing import Type
+from typing import Callable
 
 import pytest
 from playwright.sync_api import Page
+from utils.bookmark_utils import load_bookmark_url
 
 from shiny.playwright import controller
 from shiny.pytest import create_app_fixture
@@ -21,7 +22,7 @@ def test_navset_hidden_bookmarking(
     app: ShinyAppProc,
     navset_name: str,
     navset_variant: str,
-    navset_controller: Type[controller._navs._NavsetBase],
+    navset_controller: Callable[[Page, str], controller._navs._NavsetBase],
 ) -> None:
     page.goto(app.url)
 
@@ -41,11 +42,22 @@ def test_navset_hidden_bookmarking(
     mod_navset_btn = controller.InputActionButton(page, f"first-{navset_id}_button")
     mod_navset_btn.click()
 
+    # Selecting a panel in a hidden navset requires a server round trip (button
+    # click -> reactive effect -> `ui.update_navset()` -> client applies the
+    # selection and reports it back to the server). Wait for the selections to
+    # reach the DOM before bookmarking; otherwise the bookmark can serialize
+    # stale navset values.
+    navset_cont.expect_value(f"{navset_id}_c")
+    mod_navset_cont.expect_value(f"{navset_id}_b")
+
+    existing_url = page.url
+
     # Click bookmark button
     controller.InputBookmarkButton(page).click()
+    page.wait_for_url(lambda url: url != existing_url, timeout=5 * 1000)
 
     # Reload page
-    page.reload()
+    load_bookmark_url(page)
 
     # Assert
     navset_collection.expect_value(navset_name)

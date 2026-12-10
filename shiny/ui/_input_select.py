@@ -13,7 +13,7 @@ import copy
 from json import dumps
 from typing import Any, Mapping, Optional, Union, cast
 
-from htmltools import Tag, TagChild, TagList, css, div, tags
+from htmltools import Tag, TagAttrs, TagChild, TagList, css, div, tags
 
 from .._docstring import add_example
 from ..bookmark import restore_input
@@ -21,7 +21,7 @@ from ..module import resolve_id
 from ._html_deps_external import selectize_deps
 from ._utils import JSEval, extract_js_keys, shiny_input_label
 
-_Choices = Mapping[str, TagChild]
+_Choices = Mapping[str, str]
 _OptGrpChoices = Mapping[str, _Choices]
 
 # Canonical format for representing select options.
@@ -38,14 +38,6 @@ SelectChoicesArg = Union[
     # optgroup {"Group A": {"a1": "Choice A1", "a2": tags.i("Choice A2")}, "Group B": {}}
     _OptGrpChoices,
 ]
-
-
-_topics = {
-    "Server value": """
-If `multiple=False`, the server value is a string with the value of the selected item.
-If `multiple=True`, the server value is a tuple of string(s) with the selected value(s) (if any).
-"""
-}
 
 
 @add_example()
@@ -73,8 +65,7 @@ def input_selectize(
     choices
         Either a list of choices or a dictionary mapping choice values to labels. Note
         that if a dictionary is provided, the keys are used as the (input) values and
-        the values are labels displayed to the user. It is not recommended to use
-        anything other than a string for these labels. A dictionary of dictionaries is
+        the values are labels displayed to the user. A dictionary of dictionaries is
         also supported, and in that case, the top-level keys are treated as
         ``<optgroup>`` labels.
     selected
@@ -89,7 +80,8 @@ def input_selectize(
         remove button to multiple selections, but not single selections.
     options
         A dictionary of options. See the documentation of selectize.js for possible options.
-        If you want to pass a JavaScript function, wrap the string in `ui.JS`.
+        If you want to pass a JavaScript function, wrap the string in
+        :func:`~shiny.ui.js_eval`.
 
     Returns
     -------
@@ -101,8 +93,7 @@ def input_selectize(
     ::: {.callout-note title="Server value"}
     If `multiple=False`, the server value is a string with the value of the selected item.
     If `multiple=True`, the server value is a tuple containing the values of the
-    selected items. When ``multiple=True`` and nothing is selected, this value
-    will be ``None``.
+    selected items, or an empty tuple when nothing is selected.
     :::
 
     See Also
@@ -116,7 +107,7 @@ def input_selectize(
     x = _input_select_impl(
         id=resolved_id,
         label=label,
-        choices=restore_input(resolved_id, choices),
+        choices=choices,
         selected=selected,
         multiple=multiple,
         selectize=True,
@@ -155,8 +146,7 @@ def input_select(
     choices
         Either a list of choices or a dictionary mapping choice values to labels. Note
         that if a dictionary is provided, the keys are used as the (input) values and
-        the values are labels displayed to the user. It is not recommended to use
-        anything other than a string for these labels. A dictionary of dictionaries is
+        the values are labels displayed to the user. A dictionary of dictionaries is
         also supported, and in that case, the top-level keys are treated as
         ``<optgroup>`` labels.
     selected
@@ -182,8 +172,7 @@ def input_select(
     ::: {.callout-note title="Server value"}
     If `multiple=False`, the server value is a string with the value of the selected item.
     If `multiple=True`, the server value is a tuple containing the values of the
-    selected items. When ``multiple=True`` and nothing is selected, this value
-    will be ``None``.
+    selected items, or an empty tuple when nothing is selected.
     :::
 
     See Also
@@ -257,12 +246,6 @@ def _input_select_impl(
 
     choices_ = _normalize_choices(choices)
 
-    if _contains_html(choices_):
-        warn_deprecated(
-            "Passing anything other than a string to `choices` parameter of "
-            "`input_select()` and `input_selectize()` is deprecated."
-        )
-
     selected = restore_input(resolved_id, selected)
     if selected is None and not multiple:
         selected = _find_first_option(choices_)
@@ -274,12 +257,14 @@ def _input_select_impl(
 
     choices_tags = _render_choices(choices_, selected)
 
+    select_attrs: TagAttrs = {"class": "shiny-input-select"}
+
     return div(
         shiny_input_label(resolved_id, label),
         div(
             tags.select(
                 *choices_tags,
-                {"class": "shiny-input-select"},
+                select_attrs,
                 class_=None if selectize else "form-select",
                 id=resolved_id,
                 multiple=multiple,

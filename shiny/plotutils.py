@@ -225,7 +225,7 @@ def near_points(
     # For no current coordinfo
     if coordinfo is None:
         if add_dist:
-            new_df["dist"] = np.nan
+            new_df["dist_"] = np.nan
 
         if all_rows:
             new_df["selected_"] = False
@@ -278,7 +278,7 @@ def near_points(
     dists: pd.Series[float] = (dist_css["x"] ** 2 + dist_css["y"] ** 2) ** 0.5
 
     if add_dist:
-        new_df["dist"] = dists
+        new_df["dist_"] = dists
 
     keep_rows = dists <= threshold
 
@@ -310,7 +310,7 @@ def near_points(
     if all_rows:
         # Add selected_ column if needed
         new_df["selected_"] = False
-        new_df.iloc[  # pyright: ignore[reportArgumentType]
+        new_df.iloc[  # pyright: ignore[reportArgumentType,reportCallIssue]
             keep_idx,
             new_df.columns.get_loc(  # pyright: ignore[reportUnknownMemberType]
                 "selected_"
@@ -333,7 +333,11 @@ def within_brush(
     var: Literal["x", "y"] = "x",
 ) -> pd.Series[bool]:
     vals = to_float(vals)
-    return (vals >= brush[var + "min"]) & (vals <= brush[var + "max"])
+    if var == "x":
+        brush_min, brush_max = brush["xmin"], brush["xmax"]
+    else:
+        brush_min, brush_max = brush["ymin"], brush["ymax"]
+    return (vals >= brush_min) & (vals <= brush_max)
 
 
 def to_float(x: DataFrameColumn) -> pd.Series[float]:
@@ -347,8 +351,8 @@ def to_float(x: DataFrameColumn) -> pd.Series[float]:
     """
     if ptypes.is_numeric_dtype(x):  # pyright: ignore[reportUnknownMemberType]
         return cast("pd.Series[float]", x)
-    elif isinstance(x, ptypes.CategoricalDtype):
-        return cast("pd.Series[float]", x.cat.codes + 1)  # pyright: ignore
+    elif isinstance(x.dtype, ptypes.CategoricalDtype):
+        return cast("pd.Series[float]", pd.Series(x).cat.codes + 1)  # pyright: ignore
     elif ptypes.is_string_dtype(x):  # pyright: ignore[reportUnknownMemberType]
         return cast(
             "pd.Series[float]", x.astype("category").cat.codes + 1  # pyright: ignore

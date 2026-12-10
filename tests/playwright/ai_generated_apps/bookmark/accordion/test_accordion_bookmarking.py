@@ -1,4 +1,5 @@
 from playwright.sync_api import Page
+from utils.bookmark_utils import load_bookmark_url
 
 from shiny.playwright import controller
 from shiny.pytest import create_app_fixture
@@ -19,12 +20,15 @@ def test_accordion_bookmarking_demo(page: Page, app: ShinyAppProc) -> None:
     acc_mod.expect_open(["Section A"])
     acc_mod.set(["Section C"])
 
+    existing_url = page.url
     # click bookmark button
     bookmark_button = controller.InputBookmarkButton(page)
     bookmark_button.click()
 
+    page.wait_for_url(lambda url: url != existing_url, timeout=5 * 1000)
+
     # reload page
-    page.reload()
+    load_bookmark_url(page)
 
     acc_single.expect_open(["Section B"])
     acc_mod.expect_open(["Section C"])
@@ -32,10 +36,14 @@ def test_accordion_bookmarking_demo(page: Page, app: ShinyAppProc) -> None:
     acc_single.set([])
     acc_mod.set([])
 
+    existing_url = page.url
+
     bookmark_button.click()
 
+    page.wait_for_url(lambda url: url != existing_url, timeout=5 * 1000)
+
     # reload page
-    page.reload()
+    load_bookmark_url(page)
 
     acc_single.expect_open([])
     acc_mod.expect_open([])

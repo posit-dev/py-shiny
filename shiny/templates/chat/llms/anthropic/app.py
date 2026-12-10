@@ -14,7 +14,7 @@ from shiny.express import ui
 load_dotenv()
 chat_client = ChatAnthropic(
     api_key=os.environ.get("ANTHROPIC_API_KEY"),
-    model="claude-3-7-sonnet-latest",
+    model="claude-sonnet-5-5",
     system_prompt="You are a helpful assistant.",
 )
 
@@ -29,7 +29,7 @@ ui.page_opts(
 # Create and display a Shiny chat component
 chat = ui.Chat(
     id="chat",
-    messages=["Hello! How can I help you today?"],
+    greeting="Hello! How can I help you today?",
 )
 chat.ui()
 

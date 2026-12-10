@@ -9,12 +9,14 @@ from .._namespaces import resolve_id_or_none
 from .._utils import drop_none, private_random_id
 from ..bookmark import restore_input
 from ..session import require_active_session
-from ..types import MISSING, MISSING_TYPE
+from ..types import MISSING, MISSING_TYPE, ListOrTuple
 from ._html_deps_shinyverse import components_dependencies
 from ._tag import consolidate_attrs
 from .css._css_unit import CssUnit, as_css_unit
 
 if TYPE_CHECKING:
+    from htmltools import Tagified
+
     from ..session import Session
 
 __all__ = (
@@ -108,18 +110,22 @@ class AccordionPanel:
             btn_attrs["class"] = "collapsed"
             btn_attrs["aria-expanded"] = "false"
 
+        btn_toggle_attrs: TagAttrs = {
+            "class": "accordion-button",
+            "type": "button",
+            "data-bs-toggle": "collapse",
+            "data-bs-target": f"#{self._id}",
+            "aria-controls": self._id,
+        }
+        icon_attrs: TagAttrs = {"class": "accordion-icon"}
+        title_attrs: TagAttrs = {"class": "accordion-title"}
+
         btn = tags.button(
-            {
-                "class": "accordion-button",
-                "type": "button",
-                "data-bs-toggle": "collapse",
-                "data-bs-target": f"#{self._id}",
-                "aria-controls": self._id,
-            },
+            btn_toggle_attrs,
             btn_attrs,
             # Always include an .accordion-icon container to simplify update_accordion_panel() logic
-            tags.div({"class": "accordion-icon"}, self._icon),
-            tags.div({"class": "accordion-title"}, self._title),
+            tags.div(icon_attrs, self._icon),
+            tags.div(title_attrs, self._title),
         )
 
         attrs, children = consolidate_attrs(*self._args, **self._kwargs)
@@ -129,37 +135,44 @@ class AccordionPanel:
                 "Internal error: _accordion_id not set. Did you add your AccordionPanel an `accordion()`?"
             )
 
+        item_attrs: TagAttrs = {
+            "class": "accordion-item",
+            "data-value": self._data_value,
+        }
+        header_attrs: TagAttrs = {"class": "accordion-header h2"}
+        collapse_attrs: TagAttrs = {
+            "id": self._id,
+            "class": "accordion-collapse collapse",
+        }
+        show_attrs: TagAttrs | None = {"class": "show"} if self._is_open else None
+        parent_attrs: TagAttrs | None = (
+            {"data-bs-parent": f"#{self._accordion_id}"}
+            if not self._is_multiple
+            else None
+        )
+        body_attrs: TagAttrs = {"class": "accordion-body"}
+
         return tags.div(
-            {
-                "class": "accordion-item",
-                "data-value": self._data_value,
-            },
+            item_attrs,
             # Use a <span.h2> instead of <h2> so that it doesn't get included in rmd/pkgdown/qmd TOC
             # TODO-bslib: can we provide a way to put more stuff in the header? Like maybe some right-aligned controls?
             tags.span(
-                {"class": "accordion-header h2"},
+                header_attrs,
                 btn,
             ),
             tags.div(
-                {
-                    "id": self._id,
-                    "class": "accordion-collapse collapse",
-                },
-                {"class": "show"} if self._is_open else None,
-                (
-                    {"data-bs-parent": f"#{self._accordion_id}"}
-                    if not self._is_multiple
-                    else None
-                ),
+                collapse_attrs,
+                show_attrs,
+                parent_attrs,
                 tags.div(
-                    {"class": "accordion-body"},
+                    body_attrs,
                     attrs,
                     children,
                 ),
             ),
         )
 
-    def tagify(self) -> Tag:
+    def tagify(self) -> Tagified:
         """
         Resolve the :class:`~shiny.ui.AccordionPanel` into a
         :class:`~htmltools.Tag`.
@@ -176,7 +189,7 @@ class AccordionPanel:
 def accordion(
     *args: AccordionPanel | TagAttrs,
     id: Optional[str] = None,
-    open: Optional[bool | str | list[str]] = None,
+    open: Optional[bool | str | ListOrTuple[str]] = None,
     multiple: bool = True,
     class_: Optional[str] = None,
     width: Optional[CssUnit] = None,
@@ -198,11 +211,12 @@ def accordion(
         value will correspond to the :func:`~shiny.ui.accordion_panel`'s
         `value` argument.
     open
-        A list of :func:`~shiny.ui.accordion_panel` values to open (i.e.,
-        show) by default. The default value of `None` will open the first
-        :func:`~shiny.ui.accordion_panel`. Use a value of `True` to open
-        all (or `False` to open none) of the items. It's only possible to open more than
-        one panel when `multiple=True`.
+        A `str` or list of `str` naming the :func:`~shiny.ui.accordion_panel`
+        value(s) to open (i.e., show) by default. (An empty list closes all panels.)
+        The default value of `None` will open the first
+        :func:`~shiny.ui.accordion_panel`. Use a value of `True` to open all (or `False`
+        to open none) of the items. It's only possible to open more than one panel when
+        `multiple=True`.
     multiple
         Whether multiple :func:`~shiny.ui.accordion_panel` can be open at
         once.
@@ -234,9 +248,6 @@ def accordion(
     * :func:`~shiny.ui.update_accordion_panel`
     """
 
-    # TODO-bookmarking: Restore input here
-    # open = restore_input(id = id, default = open)
-
     attrs, panels = consolidate_attrs(*args, class_=class_, **kwargs)
     for panel in panels:
         if not isinstance(panel, AccordionPanel):
@@ -259,21 +270,19 @@ def accordion(
     )
     open = restore_input(accordion_id, open)
 
-    is_open: list[bool] = []
-    if open is None:
-        is_open = [False for _ in panels]
+    is_open: list[bool]
+    if has_restored_input and open is None:
+        # None from restore_input indicates all panels closed
+        is_open = [False] * len(panels)
+    elif open is None:
+        # otherwise None indicates default behavior (open first panel)
+        is_open = [i == 0 for i in range(len(panels))]
     elif isinstance(open, bool):
-        is_open = [open for _ in panels]
+        is_open = [open] * len(panels)
     else:
-        if not isinstance(open, list):
-            open = [open]
-        #
-        is_open = [panel._data_value in open for panel in panels]
-
-    if not has_restored_input:
-        # Open the first panel by default
-        if open is not False and len(is_open) > 0 and not any(is_open):
-            is_open[0] = True
+        # str | ListOrTuple[str] -> set
+        open_set = {open} if isinstance(open, str) else set(open)
+        is_open = [panel._data_value in open_set for panel in panels]
 
     if (not multiple) and sum(is_open) > 1:
         raise ValueError("Can't select more than one panel when `multiple = False`")
@@ -285,14 +294,17 @@ def accordion(
 
     panel_tags = [panel.resolve() for panel in panels]
 
+    accordion_attrs: TagAttrs = {
+        "id": accordion_id,
+        "class": "accordion",
+        "style": css(width=as_css_unit(width), height=as_css_unit(height)),
+    }
+    # just for ease of identifying autoclosing client-side
+    autoclose_attrs: TagAttrs | None = {"class": "autoclose"} if not multiple else None
+
     tag = tags.div(
-        {
-            "id": accordion_id,
-            "class": "accordion",
-            "style": css(width=as_css_unit(width), height=as_css_unit(height)),
-        },
-        # just for ease of identifying autoclosing client-side
-        {"class": "autoclose"} if not multiple else None,
+        accordion_attrs,
+        autoclose_attrs,
         binding_class_value,
         components_dependencies(),
         attrs,
@@ -315,17 +327,17 @@ def accordion_panel(
     Parameters
     ----------
     title
-        A title to appear in the :func:`~shiny.ui.accordion_panel`'s header.
+        A title to appear in the panel's header.
     *args
-        Contents to the accordion panel body. Or tag attributes that are supplied to the
-        returned :class:`~htmltools.Tag` object.
+        UI elements for the panel's body. Can also be a dict of tag attributes for the
+        body's HTML container.
     value
         A character string that uniquely identifies this panel. If `MISSING`, the
         `title` will be used.
     icon
-        A :class:`~htmltools.Tag` which is positioned just before the `title`.
+        A :class:`~htmltools.TagChild` which is positioned just before the `title`.
     **kwargs
-        Tag attributes to the `accordion-body` div Tag.
+        Tag attributes for the body's HTML container.
 
     Returns
     -------
@@ -384,11 +396,11 @@ def _accordion_panel_action(
     *,
     id: str,
     method: str,
-    values: bool | str | list[str],
+    values: bool | str | ListOrTuple[str],
     session: Session | None,
 ) -> None:
     if not isinstance(values, bool):
-        if not isinstance(values, list):
+        if not isinstance(values, (list, tuple)):
             values = [values]
         _assert_list_str(values)
 
@@ -404,7 +416,7 @@ def _accordion_panel_action(
 def update_accordion(
     id: str,
     *,
-    show: bool | str | list[str],
+    show: bool | str | ListOrTuple[str],
     session: Optional[Session] = None,
 ) -> None:
     """
@@ -437,6 +449,7 @@ def update_accordion(
     * :func:`~shiny.ui.remove_accordion_panel`
     * :func:`~shiny.ui.update_accordion_panel`
     """
+    show_val: bool | str | ListOrTuple[str]
     if show is False:
         show_val = []
     else:
@@ -502,7 +515,7 @@ def insert_accordion_panel(
 @add_example()
 def remove_accordion_panel(
     id: str,
-    target: str | list[str],
+    target: str | ListOrTuple[str],
     session: Optional[Session] = None,
 ) -> None:
     """
@@ -513,7 +526,8 @@ def remove_accordion_panel(
     id
         A string that matches an existing :func:`~shiny.ui.accordion`'s `id`.
     target
-        The `value` of an existing panel to remove.
+        A string or list of strings used to identify particular
+        :func:`~shiny.ui.accordion_panel`(s) by their `value`.
     session
         A Shiny session object (the default should almost always be used).
 
@@ -529,7 +543,7 @@ def remove_accordion_panel(
     * :func:`~shiny.ui.insert_accordion_panel`
     * :func:`~shiny.ui.update_accordion_panel`
     """
-    if not isinstance(target, list):
+    if not isinstance(target, (list, tuple)):
         target = [target]
 
     _send_panel_message(
@@ -632,8 +646,8 @@ def _assert_str(x: str) -> str:
     return x
 
 
-def _assert_list_str(x: list[str]) -> list[str]:
-    if not isinstance(x, list):
+def _assert_list_str(x: ListOrTuple[str]) -> ListOrTuple[str]:
+    if not isinstance(x, (list, tuple)):
         raise TypeError(f"Expected list, got {type(x)}")
     for i, x_i in enumerate(x):
         if not isinstance(x_i, str):

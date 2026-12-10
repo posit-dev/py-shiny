@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import functools
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict
+from typing import TYPE_CHECKING, Any, Callable, Dict, cast
 
 from .bookmark import serializer_unserializable
 from .bookmark._serializers import can_serialize_input_file, serializer_file_input
+from .testmode import _snapshot_preprocess_file_input
 
 if TYPE_CHECKING:
     from .session import Session
+    from .session._session import AppSession
 
 from .module import ResolvedId
 from .types import ActionButtonValue
@@ -102,6 +105,26 @@ See Also
 """
 
 
+def _restore_file_source(restore_dir: Path, name: str) -> Path:
+    """Resolve a bookmarked file-input source, refusing anything unsafe.
+
+    ``shutil.copy2()`` follows symlinks, so a symlinked entry in the restore
+    directory could otherwise pull in a file from outside the bookmark store.
+    Require a regular file that stays within ``restore_dir`` once resolved.
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not a regular file directly inside ``restore_dir``.
+    """
+    src = restore_dir / name
+    if src.is_symlink() or not src.is_file():
+        raise ValueError(f"Invalid file input path: {name!r}")
+    if src.resolve().parent != restore_dir.resolve():
+        raise ValueError(f"Invalid file input path: {name!r}")
+    return src
+
+
 @input_handlers.add("shiny.date")
 def _(
     value: str | list[str] | None, name: ResolvedId, session: Session
@@ -149,10 +172,6 @@ def _(value: int, name: ResolvedId, session: Session) -> ActionButtonValue:
     return ActionButtonValue(value)
 
 
-# The inputs handlers below currently do nothing, but still need to be defined,
-# otherwise there will be an error when the input value is handled.
-
-
 @input_handlers.add("shiny.number")
 def _(value: str, name: ResolvedId, session: Session) -> str:
     return value
@@ -164,6 +183,12 @@ def _(value: str, name: ResolvedId, session: Session) -> str:
     session.input.set_serializer(name, serializer_unserializable)
 
     return value
+
+
+@input_handlers.add("bslib.toolbar.button")
+def _(value: int, name: ResolvedId, session: Session) -> ActionButtonValue:
+    # Toolbar buttons work like action buttons - they return a click count
+    return ActionButtonValue(value)
 
 
 @input_handlers.add("shiny.file")
@@ -226,6 +251,7 @@ def _(value: Any, name: ResolvedId, session: Session) -> Any:
         raise RuntimeError("No restore context found. Cannot restore file input.")
 
     restore_ctx_dir = Path(restore_ctx.dir)
+    upload_manager = cast("AppSession", session.root_scope())._file_upload_manager
 
     if len(value_list) > 0:
         tempdir_root = tempfile.TemporaryDirectory()
@@ -237,7 +263,7 @@ def _(value: Any, name: ResolvedId, session: Session) -> Any:
             data_path = f["datapath"]
 
             # Prepend the persistent dir
-            old_file = restore_ctx_dir / data_path
+            old_file = _restore_file_source(restore_ctx_dir, data_path)
 
             # Copy the original file to a new temp dir, so that a restored session can't
             # modify the original.
@@ -245,10 +271,14 @@ def _(value: Any, name: ResolvedId, session: Session) -> Any:
             tempdir.mkdir(parents=True, exist_ok=True)
             f["datapath"] = str(tempdir / Path(data_path).name)
             shutil.copy2(old_file, f["datapath"])
+            upload_manager.add_owned_path(f["datapath"])
 
     # Need to mark this input value with the correct serializer. When a file is
     # uploaded the usual way (instead of being restored), this occurs in
     # session$`@uploadEnd`.
-    session.input.set_serializer(name, serializer_file_input)
+    session.input.set_serializer(
+        name, functools.partial(serializer_file_input, owns=upload_manager.owns)
+    )
+    session.input.set_snapshot_preprocess(name, _snapshot_preprocess_file_input)
 
     return value_list

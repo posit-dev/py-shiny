@@ -50,9 +50,15 @@ def test_busy_indicators(page: Page, local_app: ShinyAppProc) -> None:
         assert get_spinner_computed_property(page, element_id, "width") == height
 
     # Verify pulse indicator behavior
-    output_txt = controller.OutputTextVerbatim(page, "counter")
+    output_txt = controller.OutputCode(page, "counter")
     output_txt.expect_value("0")
     spinner_type.set("pulse")
+    # The switch to pulse waits behind the plots' startup renders, which can take
+    # several seconds (resizes during startup re-render every plot).
+    expect(page.locator("html")).not_to_have_attribute(
+        "data-shiny-busy-spinners", "true", timeout=15_000
+    )
+    expect(page.locator("html")).to_have_attribute("data-shiny-busy-pulse", "true")
     render_button.click()
     # `::after` is not an implemented selector in playwright
     # Since we are not using locators wait for up to 2 secs

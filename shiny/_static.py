@@ -36,16 +36,10 @@ def remove_shinylive_local(
 
 
 def get_default_shinylive_dir() -> Path:
-    import appdirs
+    import platformdirs
 
-    return (
-        Path(
-            appdirs.user_cache_dir(  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-                "shiny"
-            )
-        )
-        / "shinylive"
-    )
+    user_cache_dir = platformdirs.user_cache_dir("shinylive")
+    return Path(user_cache_dir) / "shinylive"
 
 
 def _installed_shinylive_versions(shinylive_dir: Optional[Path] = None) -> list[str]:
@@ -60,10 +54,8 @@ def _installed_shinylive_versions(shinylive_dir: Optional[Path] = None) -> list[
 
 
 def print_shinylive_local_info() -> None:
-    print(
-        f"""    Local shinylive dir:
+    print(f"""    Local shinylive dir:
         {get_default_shinylive_dir()}
 
     Installed versions:
-        {", ".join(_installed_shinylive_versions())}"""
-    )
+        {", ".join(_installed_shinylive_versions())}""")

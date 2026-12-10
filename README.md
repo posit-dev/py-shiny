@@ -16,7 +16,7 @@ To learn more about Shiny see the [Shiny for Python website](https://shiny.posit
 
 - How to [use modules](https://shiny.posit.co/py/docs/workflow-modules.html) to efficiently develop large applications.
 
-- Hosting applications for free on [shinyapps.io](https://shiny.posit.co/py/docs/deploy.html#deploy-to-shinyapps.io-cloud-hosting), [Hugging Face](https://shiny.posit.co/blog/posts/shiny-on-hugging-face/), or [Shinylive](https://shiny.posit.co/py/docs/shinylive.html).
+- Hosting applications for free on [Connect Cloud](https://docs.posit.co/connect-cloud/how-to/python/shiny-python.html), [shinyapps.io](https://shiny.posit.co/py/docs/deploy.html#deploy-to-shinyapps.io-cloud-hosting), [Hugging Face](https://shiny.posit.co/blog/posts/shiny-on-hugging-face/), or [Shinylive](https://shiny.posit.co/py/docs/shinylive.html).
 
 ## Join the conversation
 
@@ -24,21 +24,37 @@ If you have questions about Shiny for Python, or want to help us decide what to 
 
 ## Getting started
 
-To get started with shiny follow the [installation instructions](https://shiny.posit.co/py/docs/install-create-run.html) or just install it from pip.
+To get started with shiny follow the [installation instructions](https://shiny.posit.co/py/docs/install-create-run.html) or just install it with [uv](https://docs.astral.sh/uv/).
 
 ```sh
-pip install shiny
+uv pip install shiny
 ```
 
 To install the latest development version:
 
 ```sh
-# First install htmltools, then shiny
-pip install git+https://github.com/posit-dev/py-htmltools.git#egg=htmltools
-pip install git+https://github.com/posit-dev/py-shiny.git#egg=shiny
+uv pip install git+https://github.com/posit-dev/py-shiny.git
 ```
 
 You can create and run your first application with `shiny create`, the CLI will ask you which template you would like to use. You can either run the app with the Shiny extension, or call `shiny run app.py --reload --launch-browser`.
+
+### Agent Skills
+
+Coding agents write better Shiny apps when they can read Shiny's own documentation. The `shiny` package ships bundled [Agent Skills](https://agentskills.io) for exactly that: reference material that teaches agents (Claude Code, Cursor, and others) how to build, style, test, and debug Shiny for Python apps using shiny's public APIs.
+
+The skills ship inside the package, so installing `shiny` installs them too — you only need to point your agent at them. Run one of these from your project directory:
+
+```sh
+# Claude Code (installs into .claude/skills/):
+uvx library-skills --claude
+
+# Any other agent (standard .agents/skills/ location):
+uvx library-skills
+```
+
+Run this from your own project rather than a clone of this repository: [`library-skills`](https://library-skills.io) reads your project's dependencies and installs the skills bundled with the packages you actually have installed. It symlinks rather than copies, so the skills keep tracking your version of `shiny` as you upgrade. On Windows, add `--copy` if symlinks are unavailable.
+
+To see what's bundled without installing anything, run `shiny skills list`.
 
 ## Development
 
@@ -58,7 +74,7 @@ git fetch --tags upstream
 Then install:
 
 ```sh
-pip install -e ".[dev,test,doc]"
+uv pip install -e ".[dev,test,doc]"
 ```
 
 Additionally, you can install pre-commit hooks which will automatically reformat and lint the code when you make a commit:
@@ -89,9 +105,9 @@ In a **separate** application directory, use can use `-e` to reference your loca
 
 ```sh
 # Rather than
-#   pip install shiny
+#   uv pip install shiny
 # run:
-pip install -e ../py-shiny --config-settings editable_mode=compat
+uv pip install -e ../py-shiny --config-settings editable_mode=compat
 ```
 
 See the [docs README](docs/README.md) for instructions on building the documentation locally.

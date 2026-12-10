@@ -2,14 +2,14 @@ __all__ = ("input_action_button", "input_action_link")
 
 from typing import Optional
 
-from htmltools import Tag, TagAttrValue, TagChild, css, tags
+from htmltools import Tag, TagAttrs, TagAttrValue, TagChild, css, tags
 
 from .._docstring import add_example
 from ..module import resolve_id
 
 
 @add_example()
-@add_example("app-disabled-core.py")
+@add_example(app_file="app-disabled-core.py")
 def input_action_button(
     id: str,
     label: TagChild,
@@ -61,10 +61,19 @@ def input_action_button(
     if "_add_ws" not in kwargs:
         kwargs["_add_ws"] = True
 
+    if icon is not None:
+        icon = tags.span(icon, class_="action-icon")
+
+    if label is not None:
+        label = tags.span(label, class_="action-label")
+
+    button_attrs: TagAttrs = {
+        "class": "btn btn-default action-button",
+        "style": css(width=width),
+    }
     return tags.button(
-        {"class": "btn btn-default action-button", "style": css(width=width)},
+        button_attrs,
         icon,
-        None if icon is None else " ",
         label,
         id=resolve_id(id),
         type="button",
@@ -114,8 +123,15 @@ def input_action_link(
     * :func:`~shiny.reactive.event`
     """
 
+    if icon is not None:
+        icon = tags.span(icon, class_="action-icon")
+
+    if label is not None:
+        label = tags.span(label, class_="action-label")
+
+    link_attrs: TagAttrs = {"class": "action-button action-link"}
     return tags.a(
-        {"class": "action-button"},
+        link_attrs,
         icon,
         label,
         id=resolve_id(id),

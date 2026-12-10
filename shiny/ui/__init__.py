@@ -3,6 +3,10 @@ Tools for creating user interfaces including: custom components, HTML components
 layout helpers, page-level containers, and more.
 """
 
+# Deferred on Python 3.15+ (PEP 810) so that `shinychat` is not imported unless
+# the chat or markdown-stream components are used.
+__lazy_modules__ = {"shiny.ui._chat", "shiny.ui._markdown_stream"}
+
 from htmltools import (
     HTML,
     Tag,
@@ -77,6 +81,10 @@ from ._input_check_radio import (
     input_radio_buttons,
     input_switch,
 )
+from ._input_code_editor import (
+    input_code_editor,
+    update_code_editor,
+)
 from ._input_dark_mode import input_dark_mode, update_dark_mode
 from ._input_date import input_date, input_date_range
 from ._input_file import input_file
@@ -84,6 +92,7 @@ from ._input_numeric import input_numeric
 from ._input_password import input_password
 from ._input_select import input_select, input_selectize
 from ._input_slider import AnimationOptions, SliderStepArg, SliderValueArg, input_slider
+from ._input_submit_textarea import input_submit_textarea, update_submit_textarea
 from ._input_task_button import bind_task_button, input_task_button
 from ._input_text import input_text, input_text_area
 from ._input_update import (
@@ -94,6 +103,7 @@ from ._input_update import (
     update_date,
     update_date_range,
     update_navs,
+    update_navset,
     update_numeric,
     update_popover,
     update_radio_buttons,
@@ -128,7 +138,13 @@ from ._navs import (
     navset_tab,
     navset_underline,
 )
+from ._navs_dynamic import (
+    update_nav_panel,
+    insert_nav_panel,
+    remove_nav_panel,
+)
 from ._notification import notification_remove, notification_show
+from ._toast import hide_toast, show_toast, toast, toast_header
 from ._output import (
     output_code,
     output_image,
@@ -145,10 +161,18 @@ from ._page import (
     page_fixed,
     page_fluid,
     page_navbar,
+    page_html,
     page_output,
     page_sidebar,
 )
 from ._plot_output_opts import brush_opts, click_opts, dblclick_opts, hover_opts
+from ._offcanvas import (
+    Offcanvas,
+    hide_offcanvas,
+    offcanvas,
+    show_offcanvas,
+    toggle_offcanvas,
+)
 from ._popover import popover
 from ._progress import Progress
 from ._sidebar import (
@@ -158,6 +182,15 @@ from ._sidebar import (
     update_sidebar,
 )
 from ._theme import Theme
+from ._toolbar import (
+    toolbar,
+    toolbar_divider,
+    toolbar_spacer,
+    toolbar_input_button,
+    toolbar_input_select,
+    update_toolbar_input_button,
+    update_toolbar_input_select,
+)
 from ._tooltip import tooltip
 from ._utils import js_eval
 from ._valuebox import (
@@ -225,6 +258,9 @@ __all__ = (
     "input_checkbox_group",
     "input_switch",
     "input_radio_buttons",
+    # _input_code_editor
+    "input_code_editor",
+    "update_code_editor",
     # _input_dark_mode
     "input_dark_mode",
     "update_dark_mode",
@@ -245,6 +281,9 @@ __all__ = (
     "SliderValueArg",
     "SliderStepArg",
     "AnimationOptions",
+    # _input_submit_textarea
+    "input_submit_textarea",
+    "update_submit_textarea",
     # _input_task_button
     "bind_task_button",
     "input_task_button",
@@ -268,6 +307,7 @@ __all__ = (
     "update_text",
     "update_text_area",
     "update_navs",
+    "update_navset",
     "update_tooltip",
     "update_popover",
     # _insert
@@ -297,10 +337,24 @@ __all__ = (
     "navset_pill_list",
     "navset_hidden",
     "navset_bar",
+    "insert_nav_panel",
+    "remove_nav_panel",
+    "update_nav_panel",
     "navbar_options",
     # _notification
     "notification_show",
     "notification_remove",
+    # _offcanvas
+    "Offcanvas",
+    "hide_offcanvas",
+    "offcanvas",
+    "show_offcanvas",
+    "toggle_offcanvas",
+    # _toast
+    "toast",
+    "toast_header",
+    "show_toast",
+    "hide_toast",
     # _output
     "output_data_frame",  # dataframe
     "output_plot",
@@ -319,6 +373,7 @@ __all__ = (
     "page_bootstrap",
     "page_auto",
     "page_output",
+    "page_html",
     # _popover
     "popover",
     # _valuebox
@@ -333,6 +388,14 @@ __all__ = (
     "Theme",
     # _tooltip
     "tooltip",
+    # _toolbar
+    "toolbar",
+    "toolbar_input_button",
+    "toolbar_input_select",
+    "toolbar_divider",
+    "toolbar_spacer",
+    "update_toolbar_input_button",
+    "update_toolbar_input_select",
     # _progress
     "Progress",
     # Items below are from htmltools

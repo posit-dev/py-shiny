@@ -31,7 +31,7 @@ pandas_df = pd.DataFrame(
 img_path = pathlib.Path(__file__).parent / "imgs"
 penguin_imgs = [str(img_path / img) for img in os.listdir(img_path)]
 assert len(penguin_imgs) > 0
-letters = [letter for letter in "abcdefghijklmnopqrstuvwxyz"][: len(penguin_imgs)]
+letters: list[str] = list("abcdefghijklmnopqrstuvwxyz"[: len(penguin_imgs)])
 
 input_keys = (
     "input_action_button",
@@ -88,22 +88,20 @@ def mod_x_ui(label: str) -> ui.TagChild:
         ui.sidebar("Sidebar content", id="sidebar", width="100px"),
         ui.h2(label),
         ui.tags.label("Output status:"),
-        ui.tags.style(
-            """
+        ui.tags.style("""
             pre[id*="status_"] {
                 padding: 0;
                 font-size: xx-small;
                 text-wrap: balance;
             }
-            """
-        ),
+            """),
         ui.layout_column_wrap(
             *[
-                ui.output_text_verbatim(f"status_x_{x_input_key}", placeholder=True)
+                ui.output_code(f"status_x_{x_input_key}", placeholder=True)
                 for x_input_key in x_input_keys
             ],
             *[
-                ui.output_text_verbatim(f"status_{input_key}", placeholder=True)
+                ui.output_code(f"status_{input_key}", placeholder=True)
                 for input_key in input_keys
             ],
             width=1 / 2,
@@ -200,7 +198,7 @@ def mod_x_ui(label: str) -> ui.TagChild:
                     "Image (Changes w/ `input.radio_buttons()`)",
                     ui.output_image("out_image", height="180px"),
                 ),
-                ("Text Verbatim", ui.output_text_verbatim("out_text_verbatim")),
+                ("Code", ui.output_code("out_code")),
                 ("Text", ui.output_text("out_text")),
                 ("UI", ui.output_ui("out_ui")),
             )
@@ -244,9 +242,9 @@ def mod_x_server(
     def out_text():
         return f"Output text content. `input.radio_buttons()`: `{input.input_radio_buttons()}`"
 
-    @render.text
-    def out_text_verbatim():
-        return f"Output text verbatim content. `input.radio_buttons()`: `{input.input_radio_buttons()}`"
+    @render.code
+    def out_code():
+        return f"Output Code content. `input.radio_buttons()`: `{input.input_radio_buttons()}`"
 
     @render.ui
     def out_ui():
@@ -258,7 +256,7 @@ def mod_x_server(
 
     download_button_count = 0
 
-    @render.download(filename=lambda: f"download_button-{session.ns}.csv")
+    @render.download_button(filename=lambda: f"download_button-{session.ns}.csv")
     async def download_button():
         nonlocal download_button_count
         download_button_count += 1
@@ -267,7 +265,7 @@ def mod_x_server(
 
     download_link_count = 0
 
-    @render.download(filename=lambda: f"download_link-{session.ns}.csv")
+    @render.download_button(filename=lambda: f"download_link-{session.ns}.csv")
     async def download_link():
         nonlocal download_link_count
         download_link_count += 1
@@ -322,19 +320,14 @@ app_ui = ui.page_fluid(
     ui.input_action_button("update_global", "Update Global"),
     ui.input_action_button("update_mod1", "Update Module 1"),
     ui.input_action_button("update_mod2", "Update Module 2"),
-    ui.tags.head(
-        ui.tags.style(
-            """
+    ui.tags.head(ui.tags.style("""
         .popover.popover {
             --bs-popover-max-width: 500px;
         }
-        """
-        )
-    ),
+        """)),
     ui.popover(
         ui.input_action_button("ignore", "Explanation of test"),
-        ui.markdown(
-            """
+        ui.markdown("""
             E2E test app added has a main session and two module sessions that have inputs and outputs. It makes sure that one module does not update the other module or the main session.
 
             If a component does not use `resolve_id()`, the global session will be updated and the module will be unchanged.
@@ -360,8 +353,7 @@ app_ui = ui.page_fluid(
                 * Add the output into the module ui definition
                 * If it needs to be on the screen to be updated (rare), add it near the top of the definition
                 * Update `expect_outputs()` to support the new output
-            """
-        ),
+            """),
         id="explanation",
     ),
     ui.layout_column_wrap(
@@ -371,7 +363,7 @@ app_ui = ui.page_fluid(
         width=1 / 3,
     ),
     # ui.h3("Inputs that are not in a module:"),
-    # ui.output_text_verbatim("not_modules", placeholder=True),
+    # ui.output_code("not_modules", placeholder=True),
 )
 
 
@@ -458,12 +450,12 @@ def server(input: Inputs, output: Outputs, session: Session):
                 if session.input.tooltip() != on_off:
                     ui.update_tooltip("tooltip", show=on_off)
 
-            ui.update_navs("navset_bar", selected=letter)
-            ui.update_navs("navset_card_pill", selected=letter)
-            ui.update_navs("navset_card_tab", selected=letter)
-            ui.update_navs("navset_hidden", selected=letter)
-            ui.update_navs("navset_pill", selected=letter)
-            ui.update_navs("navset_tab", selected=letter)
+            ui.update_navset("navset_bar", selected=letter)
+            ui.update_navset("navset_card_pill", selected=letter)
+            ui.update_navset("navset_card_tab", selected=letter)
+            ui.update_navset("navset_hidden", selected=letter)
+            ui.update_navset("navset_pill", selected=letter)
+            ui.update_navset("navset_tab", selected=letter)
 
     module_keys = (
         ("update_global", ""),

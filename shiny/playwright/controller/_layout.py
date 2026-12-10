@@ -58,7 +58,7 @@ class Sidebar(
         super().__init__(
             page,
             id=id,
-            loc=f"> aside#{id}",
+            loc=f"> .sidebar#{id}",
             loc_container="div.bslib-sidebar-layout",
         )
         self.loc_handle = self.loc_container.locator("button.collapse-toggle")
@@ -275,6 +275,26 @@ class Sidebar(
             The maximum time to wait for the sidebar handle to appear. Defaults to `None`.
         """
         playwright_expect(self.loc_handle).to_have_count(int(exists), timeout=timeout)
+
+    def expect_resizable(self, value: bool, *, timeout: Timeout = None) -> None:
+        """
+        Asserts that the sidebar is resizable or not.
+
+        Parameters
+        ----------
+        value
+            `True` if the sidebar should be resizable, `False` otherwise.
+        timeout
+            The maximum time to wait for the expectation. Defaults to `None`.
+        """
+        if value:
+            playwright_expect(self.loc).to_have_attribute(
+                "data-resizable", "", timeout=timeout
+            )
+        else:
+            playwright_expect(self.loc).not_to_have_attribute(
+                "data-resizable", "", timeout=timeout
+            )
 
     def expect_open(self, value: bool, *, timeout: Timeout = None) -> None:
         """

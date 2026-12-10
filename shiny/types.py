@@ -20,9 +20,11 @@ from typing import (
     Dict,
     List,
     Literal,
+    Mapping,
     NamedTuple,
     Optional,
     Protocol,
+    Sequence,
     Tuple,
     TypeVar,
     Union,
@@ -41,7 +43,17 @@ T = TypeVar("T")
 
 # Sentinel value - indicates a missing value in a function call.
 class MISSING_TYPE:
-    pass
+    def __repr__(self) -> str:
+        return "DEPRECATED" if self is DEPRECATED else "MISSING"
+
+    # A sentinel is identified by identity, so copying must not mint a second
+    # one. `copy.deepcopy` (used by `dataclasses.asdict`/`astuple`) would
+    # otherwise produce a copy that stops comparing equal to `MISSING`.
+    def __copy__(self) -> MISSING_TYPE:
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> MISSING_TYPE:
+        return self
 
 
 MISSING: MISSING_TYPE = MISSING_TYPE()
@@ -54,7 +66,7 @@ ListOrTuple = Union[List[T], Tuple[T, ...]]
 #   {'name': 'mtcars.csv', 'size': 1303, 'type': 'text/csv', 'datapath: '/...../mtcars.csv'}
 # The incoming data doesn't include 'datapath'; that field is added by the
 # FileUploadOperation class.
-@add_example(ex_dir="./api-examples/input_file")
+@add_example(example_name="input_file")
 class FileInfo(TypedDict):
     """
     Class for information about a file upload.
@@ -74,7 +86,7 @@ class FileInfo(TypedDict):
     """The path to the file on the server."""
 
 
-@add_example(ex_dir="./api-examples/output_image")
+@add_example(example_name="output_image")
 class ImgData(TypedDict):
     """
     Return type for :class:`~shiny.render.image`.
@@ -136,7 +148,7 @@ class SilentException(Exception):
 
 
 @add_example()
-class SilentCancelOutputException(Exception):
+class SilentCancelOutputException(SilentException):
     """
     Throw a silent exception and don't clear output
 
@@ -180,7 +192,7 @@ class NotifyException(Exception):
     close: bool
 
     def __init__(self, message: str, sanitize: bool = True, close: bool = False):
-        super().__init__(message)
+        super().__init__(message, sanitize, close)
         self.sanitize = sanitize
         self.close = close
 
@@ -257,6 +269,7 @@ class PlotnineTheme(NamedTuple):
 
 class PlotnineThemeables(TypedDict):
     figure_size: PlotnineThemeable | None
+    dpi: PlotnineThemeable | None
 
 
 class PlotnineThemeable(NamedTuple):
@@ -379,9 +392,13 @@ Jsonifiable = Union[
     float,
     bool,
     None,
-    List["Jsonifiable"],
-    Tuple["Jsonifiable", ...],
-    "JsonifiableDict",
+    # Read-only `Sequence`/`Mapping` rather than invariant `List`/`Dict`, so values
+    # like `dict[str, int]` type-check. The trade-off: type checkers also accept
+    # other sequences and mappings (`range`, `deque`, `MappingProxyType`, `bytes`,
+    # ...), but only `list`, `tuple`, and `dict` (and their subclasses) serialize;
+    # anything else raises at send time.
+    Sequence["Jsonifiable"],
+    Mapping[str, "Jsonifiable"],
 ]
 
 JsonifiableDict = Dict[str, Jsonifiable]

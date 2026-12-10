@@ -25,16 +25,14 @@ find_root <- function(dir = getwd()) {
 .root <- find_root()
 
 source(file.path(.root, "scripts", "_functions_setup.R"))
+# _functions_deps.R calls withr at source time
+ensure_base_packages()
 source(file.path(.root, "scripts", "_functions_deps.R"))
 source(file.path(.root, "scripts", "_functions_sass.R"))
 package_ref <- source(file.path(.root, "scripts", "_pkg-sources.R"))$value
 
 
 # Setup clean package environment ---------------------------------------------------
-if (!requireNamespace("withr", quietly = TRUE)) {
-  message("Installing withr")
-  install.packages("withr", quiet = TRUE)
-}
 library(withr)
 
 local_temp_libpaths("replace")
@@ -84,9 +82,23 @@ dir_create(WWW_SHARED)
 cli::cli_h2("Copy web dependencies from {.pkg shiny} and {.pkg bslib}")
 
 copy_from_pkg("shiny", "www/shared", WWW_SHARED, WWW_SHARED)
+
+# `shiny-testmode.js` is upstream Shiny's postMessage->eval bridge for driving an
+# app from a parent frame (legacy R {shinytest}). py-shiny drives tests via
+# Playwright over the Chrome DevTools Protocol (CDP) (`page.evaluate`) and does
+# not ship this arbitrary-eval script, so remove it (and its source map) if
+# upstream included it. Guarded on existence so this stays safe if upstream ever
+# stops shipping it.
+testmode_files <- path(WWW_SHARED, c("shiny-testmode.js", "shiny-testmode.js.map"))
+file_delete(testmode_files[file_exists(testmode_files)])
+
 www_bslib_components <- path(WWW_SHARED, "bslib", "components")
 copy_from_pkg("bslib", "components/dist", www_bslib_components)
 copy_from_pkg("htmltools", "fill", path(WWW_SHARED, "htmltools", "fill"))
+
+# Copy prism-code-editor library for input_code_editor()
+www_prism <- path(WWW_SHARED, "prism-code-editor")
+copy_from_pkg("bslib", "lib/prism-code-editor", www_prism, www_prism)
 
 
 # Pre-rendering Component CSS --------------------------------------------------------
@@ -120,10 +132,18 @@ delete_from_www_shared(
   # Remove non-minified or unused files
   "datepicker/css/bootstrap-datepicker3.css",
   "datepicker/js/bootstrap-datepicker.js",
+  # The minified datepicker already bundles every locale
+  "datepicker/js/locales",
   "datepicker/scss",
+  # Only used by showcase mode, which py-shiny doesn't have
+  "highlight",
+  "shiny-showcase.css",
+  "shiny-showcase.js",
+  "shiny-showcase.js.map",
   "ionrangeslider/js/ion.rangeSlider.js",
   "ionrangeslider/scss",
   "jquery/jquery-3.6.0.js",
+  "jqueryui/index.html",
   "jqueryui/jquery-ui.css",
   "jqueryui/jquery-ui.js",
   "jqueryui/jquery-ui.structure.css",
@@ -131,7 +151,9 @@ delete_from_www_shared(
   "jqueryui/jquery-ui.theme.css",
   "jqueryui/jquery-ui.theme.min.css",
   "selectize/accessibility/js/selectize-plugin-a11y.js", # TODO: keep this one?
-  "selectize/js/selectize.js"
+  "selectize/js/selectize.js",
+  "shiny.js",
+  "shiny.js.map"
 )
 cli::cli_progress_done()
 
@@ -174,3 +196,15 @@ cli::cli_h2("Generate Python files")
 write_python_preset_choices(VERSION_BOOTSTRAP, PRESETS, BUNDLED_PRESETS)
 write_versions_py(bootstrap = VERSION_BOOTSTRAP, requirejs = VERSION_REQUIREJS)
 write_spinners_py(WWW_SHARED)
+write_code_editor_bundle_py(WWW_SHARED)
+
+# Check HTML dependency files ---------------------------------------------------------
+cli::cli_h2("Check that HTML dependency files exist")
+withr::with_dir(.root, {
+  status <- system2("uv", c("run", "python", "scripts/check_html_deps.py"))
+})
+if (status != 0) {
+  cli::cli_abort(
+    "An HTML dependency points to a file that no longer exists. See the list above."
+  )
+}

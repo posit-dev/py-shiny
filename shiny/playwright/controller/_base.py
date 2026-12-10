@@ -6,7 +6,6 @@
 # TODO-barret; Note: We have access to the panel via `.nav_panel("key")`
 # TODO-barret; Maybe add `.loc_sidebar` for the sidebar?
 
-
 from __future__ import annotations
 
 import typing
@@ -83,7 +82,9 @@ def not_is_missing(x: R | MISSING_TYPE) -> TypeGuard[R]:
     return not isinstance(x, MISSING_TYPE)
 
 
-def all_missing(*args: object) -> TypeGuard[MISSING_TYPE]:
+def all_missing(  # pyrefly: ignore[bad-function-definition]
+    *args: object,
+) -> TypeGuard[MISSING_TYPE]:
     for arg in args:
         if not_is_missing(arg):
             return False
@@ -269,6 +270,8 @@ class UiWithContainer(UiBase):
             id=id,
             loc=loc,
         )
+        if not isinstance(loc_container, Locator):
+            raise AssertionError("loc_container must have been resolved to a Locator")
         self.loc_container = loc_container
 
 
@@ -337,7 +340,7 @@ class UiWithLabel(UiWithContainer):
         playwright_expect(self.loc_label).to_have_text(value, timeout=timeout)
 
 
-class WidthLocStlyeM:
+class WidthLocStyleM:
     """
     A mixin class that provides methods to control the width of input action buttons and action links.
 
@@ -451,8 +454,6 @@ class InputActionBase(UiBase):
         """
         Expect the label of the input button to have a specific value.
 
-        Note: This must include the icon if it is present!
-
         Parameters
         ----------
         value
@@ -461,7 +462,28 @@ class InputActionBase(UiBase):
             The maximum time to wait for the expectation to be fulfilled. Defaults to `None`.
         """
 
-        self.expect.to_have_text(value, timeout=timeout)
+        loc_label = self.loc.locator(".action-label")
+        playwright_expect(loc_label).to_have_text(value, timeout=timeout)
+
+    def expect_icon(
+        self,
+        value: PatternOrStr,
+        *,
+        timeout: Timeout = None,
+    ) -> None:
+        """
+        Expect the icon of the input button to have a specific value.
+
+        Parameters
+        ----------
+        value
+            The expected value of the icon.
+        timeout
+            The maximum time to wait for the expectation to be fulfilled. Defaults to `None`.
+        """
+
+        loc_icon = self.loc.locator(".action-icon")
+        playwright_expect(loc_icon).to_have_text(value, timeout=timeout)
 
     def click(self, *, timeout: Timeout = None, **kwargs: object) -> None:
         """

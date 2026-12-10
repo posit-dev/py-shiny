@@ -43,25 +43,23 @@ def server(input: Inputs, output: Outputs, session: Session):
     def sidebar_dynamic_container():
         return ui.layout_sidebar(
             ui.sidebar(
-                ui.markdown(
-                    f"""
+                ui.markdown(f"""
                     **Desktop**: {input.desktop()}
 
                     **Mobile**: {input.mobile()}
 
                     **Position**: {input.position()}
-                    """
-                ),
+                    """),
                 title="Settings",
                 id="sidebar_dynamic",
                 open={"desktop": input.desktop(), "mobile": input.mobile()},
                 position=input.position(),
             ),
             ui.h2("Dynamic sidebar"),
-            ui.output_text_verbatim("state_dynamic"),
+            ui.output_code("state_dynamic"),
         )
 
-    @render.text
+    @render.code
     def state_dynamic():
         return f"input.sidebar_dynamic(): {input.sidebar_dynamic()}"
 

@@ -41,7 +41,9 @@ class SassCompileArgs(TypedDict):
 theme_temporary_directories: set[tempfile.TemporaryDirectory[str]] = set()
 
 
-@add_example()
+# The example directory is lowercase `theme`, which only resolves from `Theme` on
+# case-insensitive filesystems; name it explicitly so Linux docs builds find it.
+@add_example(example_name="theme")
 class Theme:
     """
     Create a custom Shiny theme.
@@ -82,7 +84,7 @@ class Theme:
         )
     )
 
-    with open(Path(__file__).parent / "my_theme.css", "w") as f:
+    with open(Path(__file__).parent / "my_theme.css", "w", encoding="utf-8") as f:
         f.write(my_theme.to_css())
     ```
 
@@ -411,7 +413,7 @@ class Theme:
         ValueError
             If the `.scss` file doesn't contain at least one valid region decorator.
         """
-        with open(path, "r") as file:
+        with open(path, "r", encoding="utf-8") as file:
             src = file.readlines()
 
         layer_keys = ["uses", "functions", "defaults", "mixins", "rules"]
@@ -513,7 +515,7 @@ class Theme:
             return self._css
 
         check_theme_pkg_installed("libsass", "sass")
-        import sass
+        import sass  # pyright: ignore[reportMissingTypeStubs]
 
         args: SassCompileArgs = {} if compile_args is None else compile_args
 
@@ -529,7 +531,12 @@ class Theme:
             **args,
         }
 
-        self._css = sass.compile(string=self.to_sass(), **args)
+        css = sass.compile(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            string=self.to_sass(),
+            **args,
+        )
+        assert isinstance(css, str)
+        self._css = css
 
         return self._css
 
@@ -550,7 +557,7 @@ class Theme:
 
     def _read_precompiled_css(self) -> str:
         path = self._dep_css_precompiled_path()
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return f.read()
 
     def _dep_create(self, css_path: str | pathlib.Path) -> HTMLDependency:
@@ -559,6 +566,9 @@ class Theme:
             name=make_valid_path_str(self._dep_name()),
             version=self._version,
             source={"subdir": str(css_path.parent)},
+            # The extra `data-shiny-theme` key is intentional (rendered onto the
+            # <link> tag) but is not part of htmltools' `StylesheetItem` TypedDict.
+            # pyrefly: ignore[bad-argument-type]
             stylesheet={
                 "href": css_path.name,
                 "data-shiny-theme": self.name or self._preset,  # type: ignore
@@ -591,7 +601,7 @@ class Theme:
         css_path = os.path.join(self._get_css_tempdir(), css_name)
 
         if not os.path.exists(css_path):
-            with open(css_path, "w") as css_file:
+            with open(css_path, "w", encoding="utf-8") as css_file:
                 css_file.write(self.to_css())
 
         return [self._dep_create(css_path)]
@@ -723,7 +733,7 @@ def check_theme_pkg_installed(pkg: str, spec: str | None = None) -> None:
     if importlib.util.find_spec(spec or pkg) is None:
         raise ImportError(
             f"The '{pkg}' package is required to compile custom themes. "
-            'Please install it with `pip install {pkg}` or `pip install "shiny[theme]"`.',
+            f'Please install it with `pip install {pkg}` or `pip install "shiny[theme]"`.',
         )
 
 

@@ -4,11 +4,11 @@ import json
 from datetime import date
 from typing import Optional
 
-from htmltools import Tag, TagAttrValue, TagChild, css, div, span, tags
+from htmltools import Tag, TagAttrs, TagAttrValue, TagChild, css, div, span, tags
 
 from .._docstring import add_example
+from .._namespaces import resolve_id
 from ..bookmark import restore_input
-from ..module import resolve_id
 from ._html_deps_external import datepicker_deps
 from ._utils import shiny_input_label
 
@@ -45,7 +45,7 @@ def input_date(
     value
         The starting date. Either a :class:`~datetime.date` object, or a string in
         `yyyy-mm-dd` format. If None (the default), will use the current date in the
-        client's time zone.
+        client's time zone. If an empty string is passed, the date picker will be blank.
     min
         The minimum allowed date. Either a :class:`~datetime.date` object, or a string in
         yyyy-mm-dd format.
@@ -112,13 +112,11 @@ def input_date(
     """
 
     resolved_id = resolve_id(id)
-    default_value = value if value is not None else date.today()
-
     return div(
         shiny_input_label(resolved_id, label),
         _date_input_tag(
             id=resolved_id,
-            value=restore_input(resolved_id, default_value),
+            value=restore_input(resolved_id, value),
             min=min,
             max=max,
             format=format,
@@ -126,7 +124,12 @@ def input_date(
             weekstart=weekstart,
             language=language,
             autoclose=autoclose,
-            data_date_dates_disabled=json.dumps(datesdisabled),
+            # Not `data-date-*`: bootstrap-datepicker would parse the dates with the
+            # display `format`, but `datesdisabled` is always `yyyy-mm-dd`. The
+            # client-side binding reads `data-dates-disabled` instead (rstudio/shiny#4281).
+            data_dates_disabled=(
+                json.dumps(datesdisabled) if datesdisabled is not None else None
+            ),
             data_date_days_of_week_disabled=json.dumps(daysofweekdisabled),
         ),
         id=resolved_id,
@@ -234,15 +237,14 @@ def input_date_range(
     """
 
     resolved_id = resolve_id(id)
-    default_start = start if start is not None else date.today()
-    default_end = end if end is not None else date.today()
-    restored_date_range = restore_input(resolved_id, [default_start, default_end])
+    start, end = tuple(restore_input(resolved_id, [start, end]))
+
     return div(
         shiny_input_label(resolved_id, label),
         div(
             _date_input_tag(
                 id=resolved_id,
-                value=restored_date_range[0],
+                value=start,
                 min=min,
                 max=max,
                 format=format,
@@ -258,7 +260,7 @@ def input_date_range(
             ),
             _date_input_tag(
                 id=resolved_id,
-                value=restored_date_range[1],
+                value=end,
                 min=min,
                 max=max,
                 format=format,
@@ -288,9 +290,10 @@ def _date_input_tag(
     autoclose: bool,
     **kwargs: TagAttrValue,
 ):
+    input_attrs: TagAttrs = {"class": "form-control"}
     return tags.input(
         datepicker_deps(),
-        {"class": "form-control"},
+        input_attrs,
         type="text",
         # `aria-labelledby` attribute is required for accessibility to avoid doubled labels (#2951).
         aria_labelledby=id + "-label",
@@ -311,6 +314,9 @@ def _date_input_tag(
 def _as_date_attr(x: Optional[date | str]) -> Optional[str]:
     if x is None:
         return None
-    if isinstance(x, date):
-        return str(x)
-    return str(date.fromisoformat(x))
+    if isinstance(x, str):
+        if len(x) == 0:
+            return x
+        x = date.fromisoformat(x)
+    # Ensure we return a date (not datetime) string
+    return x.strftime("%Y-%m-%d")

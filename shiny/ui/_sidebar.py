@@ -19,7 +19,7 @@ from htmltools import (
 from .._docstring import add_example, no_example
 from .._namespaces import resolve_id_or_none
 from .._typing_extensions import TypedDict
-from .._utils import private_random_id
+from .._utils import private_random_id, private_random_int
 from ..bookmark import restore_input
 from ..module import ResolvedId
 from ..session import require_active_session
@@ -32,6 +32,8 @@ from .css import CssUnit, as_css_padding, as_css_unit
 from .fill import as_fill_item, as_fillable_container
 
 if TYPE_CHECKING:
+    from htmltools import Tagified
+
     from ..session import Session
 
 __all__ = (
@@ -41,6 +43,12 @@ __all__ = (
     "layout_sidebar",
     "update_sidebar",
 )
+
+SidebarRole = Literal["form", "search", "complementary", "region"]
+"""
+An ARIA landmark role for :func:`~shiny.ui.sidebar`, describing the sidebar's
+purpose. See the `role` parameter of :func:`~shiny.ui.sidebar` for details.
+"""
 
 SidebarOpenValue = Literal["open", "closed", "always"]
 """
@@ -181,6 +189,10 @@ class Sidebar:
         `<div>` element with class `sidebar-title`. You can also provide a custom
         :class:`~htmltools.Tag` for the title element, in which case you'll
         likely want to give this element `class = "sidebar-title"`.
+    role
+        An ARIA landmark role describing the sidebar's purpose, one of `"form"`,
+        `"search"`, `"complementary"`, or `"region"`, or `None` (the default) for
+        neutral markup. See :func:`~shiny.ui.sidebar` for details.
     color
         A dictionary with items `"bg"` for background or `"fg"` for foreground color.
     class_
@@ -206,6 +218,14 @@ class Sidebar:
           and right, and the third will be bottom.
         * If four, then the values will be interpreted as top, right, bottom, and left
           respectively.
+    fillable
+        Whether or not the sidebar should be considered a fillable container.
+        When `True`, the sidebar and its content can use `fill` to consume
+        available vertical space.
+    resizable
+        Whether or not the sidebar can be resized by dragging. When `True` (the
+        default), a resize handle is shown at the edge of the sidebar that allows
+        the user to drag to resize the sidebar width.
 
     Parameters
     ----------
@@ -240,6 +260,10 @@ class Sidebar:
         `<div>` element with class `sidebar-title`. You can also provide a custom
         :class:`~htmltools.Tag` for the title element, in which case you'll
         likely want to give this element `class = "sidebar-title"`.
+    role
+        An ARIA landmark role describing the sidebar's purpose, one of `"form"`,
+        `"search"`, `"complementary"`, or `"region"`, or `None` (the default) for
+        neutral markup. See :func:`~shiny.ui.sidebar` for details.
     bg,fg
         A background or foreground color.
     class_
@@ -265,6 +289,10 @@ class Sidebar:
           and right, and the third will be bottom.
         * If four, then the values will be interpreted as top, right, bottom, and left
           respectively.
+    resizable
+        Whether or not the sidebar can be resized by dragging. When `True` (the
+        default), a resize handle is shown at the edge of the sidebar that allows
+        the user to drag to resize the sidebar width.
     """
 
     def __init__(
@@ -277,21 +305,37 @@ class Sidebar:
         width: CssUnit = 250,
         id: Optional[str] = None,
         title: TagChild | str = None,
+        role: Optional[SidebarRole] = None,
         fg: Optional[str] = None,
         bg: Optional[str] = None,
         class_: Optional[str] = None,
         max_height_mobile: Optional[str | float] = None,
         gap: Optional[CssUnit] = None,
         padding: Optional[CssUnit | list[CssUnit]] = None,
+        fillable: bool = False,
+        resizable: bool = True,
     ):
         if isinstance(title, (str, int, float)):
             title = tags.header(str(title), class_="sidebar-title")
 
+        if role is not None:
+            valid_roles: tuple[SidebarRole, ...] = (
+                "form",
+                "search",
+                "complementary",
+                "region",
+            )
+            if role not in valid_roles:
+                raise ValueError(f"`role` must be one of: {valid_roles}.")
+
         self.id: ResolvedId | None = resolve_id_or_none(id)
         self.title = title
+        self.role = role
         self.class_ = class_
         self.gap = as_css_unit(gap)
         self.padding = as_css_padding(padding)
+        self.fillable = fillable
+        self.resizable = resizable
         # User-provided initial open state
         self._open: SidebarOpen | None = self._as_open(open)
         # Shiny or consumer-provided default open state, change with `_set_default_open()`
@@ -398,38 +442,126 @@ class Sidebar:
         )
 
     def _sidebar_tag(self, id: str | None) -> Tag:
-        """Create the `<aside>` tag for the sidebar."""
+        """Create the container tag for the sidebar.
+
+        The container is a neutral `<div>` by default, an `<aside>` when
+        `role="complementary"`, or a `<div>` with the corresponding `role`
+        attribute for other landmark roles.
+        """
         is_hidden_initially = (
             self.open().desktop == "closed" or self.open().mobile == "closed"
         )
 
-        return tags.aside(
-            {
-                "id": id,
-                "class": "sidebar",
-                "hidden": "true" if is_hidden_initially else None,
-            },
-            # If the user provided an id, we make the sidebar an input to report state
-            {"class": "bslib-sidebar-input"} if self.id is not None else None,
-            div(
-                {
-                    "class": "sidebar-content bslib-gap-spacing",
-                    "style": css(
-                        gap=self.gap,
-                        padding=self.padding,
-                    ),
-                },
-                self.title,
-                *self.children,
-                self.attrs,
+        is_landmark = self.role is not None
+
+        label_attrs: TagAttrs = {}
+        content_extra_attrs: TagAttrs = dict(self.attrs)
+
+        if is_landmark:
+            # Accessible-name attributes label the landmark, not the content
+            for key in ("aria-label", "aria-labelledby"):
+                if key in content_extra_attrs:
+                    label_attrs[key] = content_extra_attrs.pop(key)
+
+        title = self.title
+
+        # An explicit `aria-label`/`aria-labelledby` always wins; otherwise label
+        # the landmark with the sidebar's title.
+        if (
+            is_landmark
+            and not _sidebar_has_accessible_name(label_attrs)
+            and title is not None
+        ):
+            title, label_id = _sidebar_label_from_title(title, id)
+            label_attrs = {"aria-labelledby": label_id}
+
+        if is_landmark and not _sidebar_has_accessible_name(label_attrs):
+            raise ValueError(
+                f'`sidebar(role="{self.role}")` requires an accessible name. '
+                "Provide `title`, `aria_label`, or `aria_labelledby`."
+            )
+
+        # Create the sidebar content div
+        content_attrs: TagAttrs = {
+            "class": "sidebar-content bslib-gap-spacing",
+            "style": css(
+                gap=self.gap,
+                padding=self.padding,
             ),
+        }
+        sidebar_content = div(
+            content_attrs,
+            title,
+            *self.children,
+            content_extra_attrs,
+        )
+
+        # Apply fill_item to the content div if fillable
+        if self.fillable:
+            sidebar_content = as_fill_item(sidebar_content)
+            sidebar_content = as_fillable_container(sidebar_content)
+
+        # `"complementary"` uses the native `<aside>` element; other roles (and
+        # the neutral default) use a `<div>`.
+        sidebar_tag_fn = tags.aside if self.role == "complementary" else div
+
+        # Create the sidebar tag
+        sidebar_attrs: TagAttrs = {
+            "id": id,
+            "class": "sidebar",
+            "hidden": "true" if is_hidden_initially else None,
+            "data-resizable": "" if self.resizable else None,
+            "role": None if self.role in (None, "complementary") else self.role,
+            **label_attrs,
+        }
+        # If the user provided an id, we make the sidebar an input to report state
+        input_attrs: TagAttrs | None = (
+            {"class": "bslib-sidebar-input"} if self.id is not None else None
+        )
+        sidebar_tag = sidebar_tag_fn(
+            sidebar_attrs,
+            input_attrs,
+            sidebar_content,
             class_=self.class_,
         )
 
-    def tagify(self) -> TagList:
+        # Apply fillable container to the sidebar if needed
+        if self.fillable:
+            sidebar_tag = as_fillable_container(sidebar_tag)
+
+        return sidebar_tag
+
+    def tagify(self) -> Tagified:
         id = self._get_sidebar_id()
         taglist = TagList(self._sidebar_tag(id), self._collapse_tag(id))
         return taglist.tagify()
+
+
+def _sidebar_has_accessible_name(attrs: TagAttrs) -> bool:
+    return any(isinstance(value, str) and len(value) > 0 for value in attrs.values())
+
+
+def _sidebar_label_from_title(
+    title: TagChild, sidebar_id: str | None
+) -> tuple[TagChild, str]:
+    if isinstance(title, Tag):
+        label_id = title.attrs.get("id", None)
+        if label_id is None:
+            label_id = _sidebar_title_id(sidebar_id)
+            title.attrs["id"] = label_id
+        return title, str(label_id)
+
+    # Non-tag titles (e.g. `HTML()`) can't hold an `id`, so wrap them in one.
+    # The wrapper is display:contents so the title still participates directly
+    # in the sidebar's flex layout, and a `div` keeps block-level titles valid.
+    label_id = _sidebar_title_id(sidebar_id)
+    return div(title, id=label_id, style="display:contents"), label_id
+
+
+def _sidebar_title_id(sidebar_id: str | None) -> str:
+    if sidebar_id is None:
+        sidebar_id = f"bslib-sidebar-{private_random_int(1000, 10000)}"
+    return f"{sidebar_id}-title"
 
 
 @add_example()
@@ -440,12 +572,15 @@ def sidebar(
     width: CssUnit = 250,
     id: Optional[str] = None,
     title: TagChild | str = None,
+    role: Optional[SidebarRole] = None,
     bg: Optional[str] = None,
     fg: Optional[str] = None,
     class_: Optional[str] = None,
     max_height_mobile: Optional[str | float] = None,
     gap: Optional[CssUnit] = None,
     padding: Optional[CssUnit | list[CssUnit]] = None,
+    fillable: bool = False,
+    resizable: bool = True,
     **kwargs: TagAttrValue,
 ) -> Sidebar:
     # See [this article](https://rstudio.github.io/bslib/articles/sidebars.html)
@@ -496,6 +631,33 @@ def sidebar(
         `<div>` element with class `sidebar-title`. You can also provide a custom
         :class:`~htmltools.Tag` for the title element, in which case you'll
         likely want to give this element `class = "sidebar-title"`.
+    role
+        An `ARIA role <https://www.w3.org/TR/wai-aria-1.2/#role_definitions>`__
+        that describes the sidebar's purpose. The default, `None`, adds no
+        landmark. Choose a role based on the content in the sidebar and its
+        relationship with your app:
+
+        * ``"form"``: for controls that work together on the page's main task.
+          For example, use it for dashboard filters that change the displayed
+          data. In :func:`~shiny.ui.page_sidebar`, the form is inside the page's
+          main landmark.
+        * ``"search"``: only for controls that search an app, site, or dataset.
+        * ``"complementary"``: for help text, related links, or other secondary
+          content that still makes sense without the main content. Do not use it
+          for controls that drive the main output.
+        * ``"region"``: for an important, named section when another landmark
+          does not fit. Use regions sparingly because each one is a navigation
+          destination for screen reader users.
+
+        ``sidebar()`` uses native HTML when possible: ``"complementary"`` creates
+        an ``<aside>``. Other roles create a ``<div>`` with the corresponding
+        ``role`` attribute, e.g. ``<div role="form">``.
+
+        Landmark roles require an accessible name. Provide a visible ``title``,
+        such as ``title="Filters"``, or provide a name without a visible title
+        by setting ``aria_label="Filters"`` in ``**kwargs``. To use an existing
+        label, set ``aria_labelledby="filter-heading"``, where
+        ``"filter-heading"`` is the ``id`` of the labeling element.
     bg,fg
         A background or foreground color.
     class_
@@ -521,6 +683,14 @@ def sidebar(
           and right, and the third will be bottom.
         * If four, then the values will be interpreted as top, right, bottom, and left
           respectively.
+    fillable
+        Whether or not the sidebar should be considered a fillable container.
+        When `True`, the sidebar and its content can use `fill` to consume
+        available vertical space.
+    resizable
+        Whether or not the sidebar can be resized by dragging. When `True` (the
+        default), a resize handle is shown at the edge of the sidebar that allows
+        the user to drag to resize the sidebar width.
     **kwargs
         Named attributes are supplied to the sidebar content container.
 
@@ -561,12 +731,15 @@ def sidebar(
         open=open,
         id=resolved_id,
         title=title,
+        role=role,
         fg=fg,
         bg=bg,
         class_=class_,
         max_height_mobile=max_height_mobile,
         gap=gap,
         padding=padding,
+        fillable=fillable,
+        resizable=resizable,
     )
 
 
@@ -652,14 +825,15 @@ def layout_sidebar(
 
     attrs, children = consolidate_attrs(*args, **kwargs)
 
+    main_attrs: TagAttrs = {
+        "class": f"main{' bslib-gap-spacing' if fillable else ''}",
+        "style": css(
+            gap=as_css_unit(gap),
+            padding=as_css_padding(padding),
+        ),
+    }
     main = div(
-        {
-            "class": f"main{' bslib-gap-spacing' if fillable else ''}",
-            "style": css(
-                gap=as_css_unit(gap),
-                padding=as_css_padding(padding),
-            ),
-        },
+        main_attrs,
         attrs,
         *children,
     )
@@ -671,10 +845,18 @@ def layout_sidebar(
     else:
         contents = (main, sidebar)
 
+    layout_attrs: TagAttrs = {"class": "bslib-sidebar-layout bslib-mb-spacing"}
+    right_attrs: TagAttrs | None = (
+        {"class": "sidebar-right"} if sidebar.position == "right" else None
+    )
+    collapsed_attrs: TagAttrs | None = (
+        {"class": "sidebar-collapsed"} if sidebar.open().desktop == "closed" else None
+    )
+
     res = div(
-        {"class": "bslib-sidebar-layout bslib-mb-spacing"},
-        {"class": "sidebar-right"} if sidebar.position == "right" else None,
-        {"class": "sidebar-collapsed"} if sidebar.open().desktop == "closed" else None,
+        layout_attrs,
+        right_attrs,
+        collapsed_attrs,
         *contents,
         components_dependencies(),
         _sidebar_init_js(),
@@ -798,7 +980,8 @@ def _sidebar_init_js() -> Tag:
     # Note: if we want to avoid inline `<script>` tags in the future for
     # initialization code, we might be able to do so by turning the sidebar layout
     # container into a web component
+    init_attrs: TagAttrs = {"data-bslib-sidebar-init": True}
     return tags.script(
-        {"data-bslib-sidebar-init": True},
+        init_attrs,
         "bslib.Sidebar.initCollapsibleAll()",
     )

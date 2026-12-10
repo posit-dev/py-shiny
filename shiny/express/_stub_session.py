@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Awaitable, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Optional
 
 from htmltools import TagChild
 
@@ -35,6 +35,7 @@ class ExpressStubSession(Session):
         self.id = "express_stub_session"
         self.input = Inputs({})
         self.output = Outputs(self, self.ns, outputs={})
+        self._user_data: dict[str, Any] = {}
 
         # Set these values to None just to satisfy the abstract base class to make this
         # code run -- these things should not be used at run time, so None will work as
@@ -48,11 +49,26 @@ class ExpressStubSession(Session):
 
         self.bookmark = BookmarkExpressStub(self)
 
+    @property
+    def user_data(self) -> dict[str, Any]:
+        return self._user_data
+
+    @property
+    def user(self) -> str | None:
+        return None
+
+    @property
+    def groups(self) -> list[str] | None:
+        return None
+
     def is_stub_session(self) -> Literal[True]:
         return True
 
     async def close(self, code: int = 1001) -> None:
         return
+
+    def _is_closed(self) -> bool:
+        return False
 
     # This is needed so that Outputs don't throw an error.
     def _is_hidden(self, name: str) -> bool:
@@ -63,6 +79,14 @@ class ExpressStubSession(Session):
         fn: Callable[[], None] | Callable[[], Awaitable[None]],
     ) -> Callable[[], None]:
         return lambda: None
+
+    def on_destroy(
+        self, fn: Callable[[], None] | Callable[[], Awaitable[None]]
+    ) -> None:
+        return
+
+    async def destroy(self, id: Id | None = None) -> None:
+        return
 
     def make_scope(self, id: Id) -> Session:
         ns = self.ns(id)
@@ -114,6 +138,9 @@ class ExpressStubSession(Session):
     def _decrement_busy_count(self) -> None:
         return
 
+    def run_once_when_idle(self, fn: Callable[[], object]) -> None:
+        return
+
     def on_flush(
         self,
         fn: Callable[[], None] | Callable[[], Awaitable[None]],
@@ -129,6 +156,12 @@ class ExpressStubSession(Session):
         return lambda: None
 
     def dynamic_route(self, name: str, handler: DynamicRouteHandler) -> str:
+        return ""
+
+    def _export_test_values(self, **kwargs: Callable[[], Any]) -> None:
+        return
+
+    def get_test_snapshot_url(self) -> str:
         return ""
 
     async def _unhandled_error(self, e: Exception) -> None:

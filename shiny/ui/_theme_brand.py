@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 if TYPE_CHECKING:
     from brand_yml import Brand
+
 from htmltools import HTMLDependency
 
 from .._versions import bootstrap as v_bootstrap
@@ -80,7 +81,7 @@ class BrandBootstrapConfigFromYaml:
                 f"Invalid brand `{self._path}.defaults`, must be a dictionary."
             )
 
-        y: dict[Any, Any] = x
+        y: dict[Any, Any] = x  # pyright: ignore[reportUnknownVariableType]
 
         if not all([isinstance(k, str) for k in y.keys()]):
             raise ValueError(
@@ -139,7 +140,7 @@ class BrandBootstrapConfig:
         if not brand.defaults:
             return cls()
 
-        shiny_args = {}
+        shiny_args: dict[str, Any] = {}
         if "shiny" in brand.defaults and "theme" in brand.defaults["shiny"]:
             shiny_args = brand.defaults["shiny"]["theme"]
 
@@ -148,7 +149,7 @@ class BrandBootstrapConfig:
             **shiny_args,
         )
 
-        bs_args = {}
+        bs_args: dict[str, Any] = {}
         if "bootstrap" in brand.defaults:
             bs_args = brand.defaults["bootstrap"]
 

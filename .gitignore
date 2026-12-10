@@ -1,3 +1,9 @@
+# Playwright MCP artifacts
+.playwright-mcp/
+
+# Context files
+.context/
+
 # Byte-compiled / optimized / DLL files
 **/__pycache__/
 *.py[cod]
@@ -118,8 +124,34 @@ docs/source/reference/
 _dev/
 tests/playwright/deploys/**/requirements.txt
 test-results/
+type-checker-results/
 shiny_bookmarks/
 .posit/
 
 # setuptools_scm
 shiny/_version.py
+
+# Other
+tests/inspect-ai/apps/*/test_*.py
+test-results.xml
+results-inspect-ai/
+test-results-inspect-ai/
+tests/inspect-ai/scripts/test_metadata.json
+
+# Claude
+/.claude/*.local.*
+/.claude/scheduled_tasks.lock
+/.claude/plans/
+
+# Contributor skills. `uvx library-skills` installs dependency skills (including
+# the bundled shiny-for-python skill) into .agents/skills/ (and, via the
+# .claude/skills symlink, `--claude` lands there too), so only the skills listed
+# here are tracked. Update this list when adding or removing a skill.
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/memory-bank/
+!/.agents/skills/port-from-bslib/
+!/.agents/skills/py-shiny-release/
+docs/plans/
+docs/superpowers/

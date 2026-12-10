@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections.abc
 import copy
 import re
-from typing import Any, Literal, Optional, Sequence, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence, TypeVar, cast
 
 from htmltools import (
     HTML,
@@ -17,6 +17,9 @@ from htmltools import (
     div,
     tags,
 )
+
+if TYPE_CHECKING:
+    from htmltools import Tagified
 
 from .._deprecated import warn_deprecated
 from .._docstring import add_example
@@ -87,6 +90,7 @@ class NavPanel:
             id = f"tab-{context['tabsetid']}-{context['index']}"
             content.attrs["id"] = id
             a_tag.attrs["href"] = f"#{id}"
+            a_tag.attrs["aria-controls"] = id
 
         # Mark the nav/content as active if it should be
         if isinstance(selected, str) and selected == self.get_value():
@@ -131,7 +135,7 @@ def nav_panel(
     value
         The value of the item. Use this value to determine whether the item is active
         (when an ``id`` is provided to the nav container) or to programmatically
-        select the item (e.g., :func:`~shiny.ui.update_navs`). You can also
+        select the item (e.g., :func:`~shiny.ui.update_navset`). You can also
         provide the value to the ``selected`` argument of the navigation container
         (e.g., :func:`~shiny.ui.navset_tab`).
     icon
@@ -334,7 +338,7 @@ def nav_menu(
     value
         The value of the item. Use this value to determine whether the item is active
         (when an ``id`` is provided to the nav container) or to programmatically
-        select the item (e.g., :func:`~shiny.ui.update_navs`). You can also
+        select the item (e.g., :func:`~shiny.ui.update_navset`). You can also
         provide the value to the ``selected`` argument of the navigation container
         (e.g., :func:`~shiny.ui.navset_tab`).
     icon
@@ -404,7 +408,7 @@ class NavSet:
         self.header = header
         self.footer = footer
 
-    def tagify(self) -> TagList | Tag:
+    def tagify(self) -> Tagified:
         id = self.id
         ul_class = self.ul_class
         if id is not None:
@@ -652,6 +656,7 @@ class NavSetCard(NavSet):
         selected: Optional[str],
         title: Optional[TagChild] = None,
         sidebar: Optional[Sidebar] = None,
+        full_screen: bool = False,
         header: TagChild = None,
         footer: TagChild = None,
         placement: Literal["above", "below"] = "above",
@@ -666,6 +671,7 @@ class NavSetCard(NavSet):
         )
         self.title = title
         self.sidebar = sidebar
+        self.full_screen = full_screen
         self.placement = placement
 
     def layout(self, nav: Tag, content: Tag) -> Tag:
@@ -696,6 +702,7 @@ class NavSetCard(NavSet):
             card_header(*nav_items) if self.placement == "above" else None,
             *contents,
             card_footer(*nav_items) if self.placement == "below" else None,
+            full_screen=self.full_screen,
         )
 
 
@@ -706,6 +713,7 @@ def navset_card_tab(
     selected: Optional[str] = None,
     title: Optional[TagChild] = None,
     sidebar: Optional[Sidebar] = None,
+    full_screen: bool = False,
     header: TagChild = None,
     footer: TagChild = None,
 ) -> NavSetCard:
@@ -724,6 +732,9 @@ def navset_card_tab(
         ``value``).
     sidebar
         A `Sidebar` component to display on every `nav()` page.
+    full_screen
+        If `True`, an icon will appear when hovering over the card body. Clicking the
+        icon expands the card to fit viewport size.
     header
         UI to display above the selected content.
     footer
@@ -755,6 +766,7 @@ def navset_card_tab(
         selected=selected,
         title=title,
         sidebar=sidebar,
+        full_screen=full_screen,
         header=header,
         footer=footer,
         placement="above",
@@ -768,6 +780,7 @@ def navset_card_pill(
     selected: Optional[str] = None,
     title: Optional[TagChild] = None,
     sidebar: Optional[Sidebar] = None,
+    full_screen: bool = False,
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
@@ -787,6 +800,9 @@ def navset_card_pill(
         ``value``).
     sidebar
         A :class:`shiny.ui.Sidebar` component to display on every :func:`~shiny.ui.nav_panel` page.
+    full_screen
+        If `True`, an icon will appear when hovering over the card body. Clicking the
+        icon expands the card to fit viewport size.
     header
         UI to display above the selected content.
     footer
@@ -820,6 +836,7 @@ def navset_card_pill(
         selected=selected,
         title=title,
         sidebar=sidebar,
+        full_screen=full_screen,
         header=header,
         footer=footer,
         placement=placement,
@@ -833,6 +850,7 @@ def navset_card_underline(
     selected: Optional[str] = None,
     title: Optional[TagChild] = None,
     sidebar: Optional[Sidebar] = None,
+    full_screen: bool = False,
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
@@ -852,6 +870,9 @@ def navset_card_underline(
         ``value``).
     sidebar
         A :class:`shiny.ui.Sidebar` component to display on every :func:`~shiny.ui.nav_panel` page.
+    full_screen
+        If `True`, an icon will appear when hovering over the card body. Clicking the
+        icon expands the card to fit viewport size.
     header
         UI to display above the selected content.
     footer
@@ -885,6 +906,7 @@ def navset_card_underline(
         selected=selected,
         title=title,
         sidebar=sidebar,
+        full_screen=full_screen,
         header=header,
         footer=footer,
         placement=placement,
@@ -1098,11 +1120,11 @@ def navbar_options(
     ```python
     ui.page_navbar(
       theme=ui.Theme(version=5, preset="flatly"),
-      navbar_options=ui.navbar_options(class="bg-primary", theme="dark")
+      navbar_options=ui.navbar_options(class_="bg-primary", theme="dark")
     )
     ```
 
-    This particular combination of `class="bg-primary"` and `theme="dark"` works well
+    This particular combination of `class_="bg-primary"` and `theme="dark"` works well
     for most Bootswatch presets. Note that in Shiny Express, `theme` and
     `navbar_options` both are set using :func:`~shiny.express.ui.page_opts`.
 
@@ -1112,7 +1134,7 @@ def navbar_options(
     ```python
     ui.page_navbar(
       theme = ui.Theme(version=5, preset="flatly"),
-      navbar_options = ui.navbar_options(class="bg-light", theme="light")
+      navbar_options = ui.navbar_options(class_="bg-light", theme="light")
     )
     ```
 
@@ -1297,9 +1319,13 @@ class NavSetBar(NavSet):
         self._is_page_level = False
 
     def layout(self, nav: Tag, content: Tag) -> TagList:
+        container_attrs: TagAttrs = {
+            "class": "container-fluid" if self.fluid else "container"
+        }
+        brand_attrs: TagAttrs = {"class": "navbar-brand"}
         nav_container = div(
-            {"class": "container-fluid" if self.fluid else "container"},
-            tags.span({"class": "navbar-brand"}, self.title),
+            container_attrs,
+            tags.span(brand_attrs, self.title),
         )
         if self.navbar_options.collapsible:
             collapse_id = "navbar-collapse-" + nav_random_int()
@@ -1318,10 +1344,12 @@ class NavSetBar(NavSet):
             nav = div(nav, id=collapse_id, class_="collapse navbar-collapse")
 
         nav_container.append(nav)
+        navbar_attrs: TagAttrs = {"class": "navbar navbar-expand-md"}
+        theme_attrs: TagAttrs = {"data-bs-theme": self.navbar_options.theme}
         nav_final = tags.nav(
-            {"class": "navbar navbar-expand-md"},
+            navbar_attrs,
             nav_container,
-            {"data-bs-theme": self.navbar_options.theme},
+            theme_attrs,
             **self.navbar_options.attrs,
         )
 
@@ -1372,10 +1400,13 @@ class NavSetBar(NavSet):
                     *contents, fillable=self.fillable is not False
                 )
 
+            # In the fluid case, the sidebar layout should be flush (i.e.,
+            # the .container-fluid class adds padding that we don't want)
+            flush_attrs: TagAttrs | None = (
+                {"class": "container"} if not self.fluid else None
+            )
             content_div = div(
-                # In the fluid case, the sidebar layout should be flush (i.e.,
-                # the .container-fluid class adds padding that we don't want)
-                {"class": "container"} if not self.fluid else None,
+                flush_attrs,
                 layout_sidebar(
                     self.sidebar,
                     tab_content,
@@ -1549,7 +1580,7 @@ def navset_bar(
     """
 
     # If args contains any lists, flatten them into args.
-    new_args: Sequence[NavSetArg | MetadataNode] = []
+    new_args: list[NavSetArg | MetadataNode] = []
     for arg in args:
         if isinstance(arg, (list, tuple)):
             new_args.extend(arg)
@@ -1596,7 +1627,9 @@ def render_navset(
     selected: Optional[str],
     context: dict[str, Any],
 ) -> tuple[Tag, Tag]:
-    tabsetid = nav_random_int()
+    # Derive the tabset ID from the user-supplied (already module-resolved)
+    # input id when available; fall back to a random ID for anonymous navsets.
+    tabsetid = id if id is not None else nav_random_int()
 
     # Separate MetadataNodes from NavSetArgs.
     metadata_args: list[MetadataNode] = []
@@ -1664,4 +1697,10 @@ def navset_title(
 
 
 def nav_random_int() -> str:
-    return private_random_int(1000, 1000000)
+    # A page can contain dozens of tabsets, and each render must produce unique
+    # IDs: a duplicate `data-tabsetid` yields duplicate `tab-<tabsetid>-<index>`
+    # DOM ids, which breaks Bootstrap tab targeting and any locator keyed on the
+    # tabset ID. The pool is sized so that birthday collisions are effectively
+    # impossible, while keeping IDs as fixed-width digit strings below 2**53 in
+    # case they are ever handled as numbers in JavaScript.
+    return private_random_int(10**12, 10**13 - 1)
