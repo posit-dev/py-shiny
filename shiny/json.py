@@ -65,6 +65,30 @@ def to_json(
         64 bits (which the browser would round) or a string with a lone surrogate.
     UnicodeDecodeError
         If an `orjson.Fragment` in `value` isn't UTF-8.
+
+    Examples
+    --------
+    ```python
+    import base64
+
+    import numpy as np
+    import orjson
+    from shiny.json import to_json
+
+    to_json({"n": np.int64(2), "x": float("nan")})
+    #> '{"n":2,"x":null}'
+
+
+    def b64(value: object) -> object:
+        if isinstance(value, bytes):
+            return base64.b64encode(value).decode("ascii")
+        raise TypeError
+
+
+    # Encode once, then send without encoding again
+    payload = to_json({"buf": b"hi"}, default=b64)
+    await session.send_custom_message("my-handler", orjson.Fragment(payload))
+    ```
     """
     try:
         return _to_json_bytes(value, default=default).decode()
@@ -97,6 +121,15 @@ def from_json(text: str | bytes) -> Any:
     ------
     ValueError
         If `text` is not valid JSON.
+
+    Examples
+    --------
+    ```python
+    from shiny.json import from_json, to_json
+
+    from_json(to_json({"a": (1, 2)}))
+    #> {'a': [1, 2]}
+    ```
     """
     return orjson.loads(text)
 
