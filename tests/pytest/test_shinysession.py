@@ -6,7 +6,7 @@ import datetime
 import enum
 import json
 import uuid
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import orjson
@@ -282,18 +282,22 @@ async def test_send_message_pre_encoded_json_beside_stdlib_only_value():
 
 
 @pytest.mark.asyncio
-async def test_send_message_stdlib_only_value_falls_back_alone():
-    # Only `orjson` can encode a `Fragment`, so the rows must stay on it, and the
-    # `NaN` beside the big int must still become `null`
+async def test_send_message_stdlib_fallback_keeps_orjson_only_values():
+    # The big int sends the whole message through `json`; values only `orjson` can
+    # encode must still arrive as they would have
     text = await sent_text(
         {
-            "values": {"df": {"data": orjson.Fragment(b"[[1]]")}, "nan": float("nan")},
+            "values": {
+                "df": {"data": orjson.Fragment(b"[[1]]")},
+                "n": np.int64(2),
+                "when": datetime.date(2024, 1, 2),
+            },
             "inputMessages": [{"id": "s", "message": {"value": 2**70}}],
         }
     )
 
     assert strict_json_loads(text) == {
-        "values": {"df": {"data": [[1]]}, "nan": None},
+        "values": {"df": {"data": [[1]]}, "n": 2, "when": "2024-01-02"},
         "inputMessages": [{"id": "s", "message": {"value": 1180591620717411303424}}],
     }
 
@@ -307,8 +311,8 @@ async def test_send_message_stdlib_only_value_falls_back_alone():
 async def test_send_message_keys_orjson_rejects_beside_pre_encoded_json(
     key: object, want_key: str, monkeypatch: pytest.MonkeyPatch
 ):
-    # Output ids are `ResolvedId`, a `str` subclass that `orjson` rejects as a key.
-    # The rows must not be decoded so that `json` can encode them.
+    # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
+    # key. The rows must not be decoded so that `json` can encode them.
     loads = orjson.loads
     decoded: list[object] = []
 
@@ -329,39 +333,38 @@ async def test_send_message_keys_orjson_rejects_beside_pre_encoded_json(
 
 
 @pytest.fixture
-def encode_value_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    """The values `encode_value()` is called with, including its own recursion."""
+def stdlib_json_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The values sent through the slow `json` fallback."""
     calls: list[object] = []
-    encode_value = session_module.encode_value
+    dumps = json.dumps
 
-    def counting_encode_value(value: object) -> bytes:
-        calls.append(value)
-        return encode_value(value)
+    def recording_dumps(obj: object, **kwargs: Any) -> str:
+        calls.append(obj)
+        return dumps(obj, **kwargs)
 
-    monkeypatch.setattr(session_module, "encode_value", counting_encode_value)
+    monkeypatch.setattr(session_module.json, "dumps", recording_dumps)
     return calls
 
 
 @pytest.mark.asyncio
 async def test_send_message_numpy_floats_and_named_tuples_in_one_pass(
-    encode_value_calls: list[object],
+    stdlib_json_calls: list[object],
 ):
-    # Encoding item by item costs an exception and a `bytes` object per item
     text = await sent_text(
         {"custom": {"x": [np.float64(1.5), np.float64("nan"), Point(1, 2)] * 100}}
     )
 
-    assert len(encode_value_calls) == 1
+    assert stdlib_json_calls == []
     assert strict_json_loads(text) == {"custom": {"x": [1.5, None, [1, 2]] * 100}}
 
 
 @pytest.mark.asyncio
 async def test_queued_outputs_are_encoded_in_one_pass(
-    encode_value_calls: list[object],
+    stdlib_json_calls: list[object],
 ):
     # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
-    # key, which would encode the message again item by item
-    calls = encode_value_calls
+    # key, which would send the message through the slow `json` fallback
+    calls = stdlib_json_calls
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     omq = sess._outbound_message_queues
@@ -370,7 +373,7 @@ async def test_queued_outputs_are_encoded_in_one_pass(
 
     await sess._send_queued_outputs()
 
-    assert len(calls) == 1
+    assert calls == []
     (text,) = conn.sent
     assert strict_json_loads(text) == {
         "values": {"out": 1},
@@ -381,7 +384,7 @@ async def test_queued_outputs_are_encoded_in_one_pass(
 
 @pytest.mark.asyncio
 async def test_send_message_non_str_keys_in_one_pass(
-    encode_value_calls: list[object],
+    stdlib_json_calls: list[object],
 ):
     # e.g. pandas' `value_counts().to_dict()`
     counts = {i: i for i in range(100)}
@@ -389,7 +392,7 @@ async def test_send_message_non_str_keys_in_one_pass(
 
     text = await sent_text({"custom": {"counts": counts, "keys": keys}})
 
-    assert len(encode_value_calls) == 1
+    assert stdlib_json_calls == []
     assert strict_json_loads(text) == {
         "custom": {
             "counts": {str(i): i for i in range(100)},

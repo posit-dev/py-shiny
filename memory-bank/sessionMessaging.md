@@ -339,11 +339,12 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   in the same single call. It costs about 1.7x on messages with many dict keys,
   still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
   a `NaN` key becomes `"null"`). When `orjson` still rejects something (ints
-  beyond 64 bits, lone surrogates), `encode_value()` encodes each item of the
-  enclosing `dict`/`list` on its own. Only the smallest rejected value goes
-  through `json.dumps`, and a `Fragment` never does. The one exception is a dict
-  whose *key* is such a value: it goes through `json.dumps` whole, so a `NaN`
-  in it stays bare and a `Fragment` in it raises. Code that reads a value with a `Fragment` in it
+  beyond 64 bits, lone surrogates), the whole message goes through
+  `json.dumps()`, whose `json_default()` hook turns what only `orjson` encodes
+  (a `Fragment`, `datetime`, `numpy.int64`) into plain Python. That path is
+  slow (a `Fragment` is decoded) and sends `NaN` as a bare `NaN`, as before
+  this encoder; it is kept simple on purpose because such values are rare.
+  Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but
   `encode_message()` or `orjson.dumps()`.

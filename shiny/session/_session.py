@@ -2528,48 +2528,32 @@ def encode_message(message: dict[str, object]) -> str:
     JSON-encode a message for the client.
 
     `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
-    (JSON that is already encoded) as they are.
-    """
-    return encode_value(message).decode()
+    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
+    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
+    are written as `json` writes them.
 
-
-def encode_value(value: object) -> bytes:
-    """
-    JSON-encode `value` with `orjson`, falling back to `json` only for the values that
-    `orjson` rejects.
-
-    Dict keys that are not exactly `str` (such as a `ResolvedId`, or the `int` keys of
-    pandas' `value_counts().to_dict()`) are written as `json` writes them, in the same
-    single pass.
-
-    `orjson` rejects integers beyond 64 bits and lone surrogates, which `json` accepts.
-    When it does, each item of a `dict`, `list`, or `tuple` is encoded on its own, so
-    one rejected value doesn't send its siblings (such as a data frame's rows, or a
-    `NaN` that `orjson` turns into `null`) through `json` too. A dict whose *key* is
-    such a value goes through `json` whole, so a `NaN` in it stays a bare `NaN` and
-    a `Fragment` in it raises `TypeError`.
+    `orjson` rejects integers beyond 64 bits and lone surrogates, which `json`
+    accepts, so a message holding one goes through `json` instead. That rare path is
+    slower, and sends a `NaN` or infinity as a bare `NaN`/`Infinity`, as before.
     """
     try:
         return orjson.dumps(
-            value,
+            message,
             default=orjson_default,
             option=orjson.OPT_NON_STR_KEYS,
-        )
+        ).decode()
     except orjson.JSONEncodeError:
-        pass
-    if isinstance(value, dict):
-        items = cast("dict[object, object]", value)
-        try:
-            return orjson.dumps(
-                {key: orjson.Fragment(encode_value(v)) for key, v in items.items()},
-                option=orjson.OPT_NON_STR_KEYS,
-            )
-        except orjson.JSONEncodeError:
-            pass
-    elif isinstance(value, (list, tuple)):
-        seq = cast("list[object] | tuple[object, ...]", value)
-        return orjson.dumps([orjson.Fragment(encode_value(v)) for v in seq])
-    return json.dumps(value).encode()
+        return json.dumps(message, default=json_default)
+
+
+def json_default(value: object) -> object:
+    """
+    `json.dumps(default=)` hook: the Python form of values that `orjson` encodes but
+    `json` doesn't (a `Fragment`, `datetime`, `numpy.int64`, ...).
+    """
+    return orjson.loads(
+        orjson.dumps(value, default=orjson_default, option=orjson.OPT_NON_STR_KEYS)
+    )
 
 
 def orjson_default(value: object) -> object:
