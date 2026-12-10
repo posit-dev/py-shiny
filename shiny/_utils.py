@@ -650,6 +650,10 @@ class AsyncCallbacks:
     def count(self) -> int:
         return len(self._callbacks)
 
+    def clear(self) -> None:
+        """Remove every callback. Cancel functions already handed out stay safe."""
+        self._callbacks.clear()
+
 
 # ==============================================================================
 # System-related functions
