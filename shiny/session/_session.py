@@ -4,11 +4,9 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
-import datetime
 import enum
 import functools
 import json
-import numbers
 import os
 import re
 import sys
@@ -62,6 +60,7 @@ from ..bookmark._restore_state import RestoreContext
 from ..bookmark._serializers import serializer_file_input
 from ..http_staticfiles import FileResponse
 from ..input_handler import input_handlers
+from ..json import _to_json_bytes as encode_value  # pyright: ignore[reportPrivateUsage]
 from ..module import ResolvedId
 from ..otel._attributes import (
     extract_http_attributes,
@@ -2598,60 +2597,6 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
         # `orjson` keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
         raise TypeError(f"Can't send {what} to the browser: {reason}") from e
-
-
-def encode_value(value: object) -> bytes:
-    """
-    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
-    `TypeError`) if it can't be encoded.
-
-    `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
-    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
-    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
-    browser would round them anyway) and strings with lone surrogates.
-    """
-    return orjson.dumps(
-        value,
-        default=orjson_default,
-        option=orjson.OPT_NON_STR_KEYS,
-    )
-
-
-def orjson_default(value: object) -> object:
-    """
-    `orjson.dumps(default=)` hook for values `orjson` rejects.
-
-    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
-    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
-    doesn't turn iterables into lists, which would send a data frame as just its
-    column names. Named tuples become lists, as `json` sends them. Subclasses of
-    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
-    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
-    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
-    isn't a number type, becomes `bool`.
-    """
-    # Look numpy up rather than import it: it's optional, and a value can only be a
-    # `numpy.bool_` if numpy is already imported
-    numpy = sys.modules.get("numpy")
-    if numpy is not None and isinstance(value, numpy.bool_):
-        return bool(value)
-    if isinstance(value, numbers.Integral):
-        return int(value)
-    if isinstance(value, numbers.Real):
-        # `orjson` sends `NaN` and infinities as `null`
-        return float(value)
-    if isinstance(value, tuple):
-        return list(cast("tuple[object, ...]", value))
-    if isinstance(value, (datetime.date, datetime.time)):
-        # pandas' `NaT` is the only one not equal to itself
-        if value != value:
-            return None
-        return value.isoformat()
-    if isinstance(value, Mapping):
-        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
-        return dict(cast("Mapping[object, object]", value))
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _print_debug(text: str) -> None:

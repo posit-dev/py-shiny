@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   await session.send_custom_message("my-handler", orjson.Fragment(encoded))
   ```
 
+* New `shiny.json.to_json()` and `shiny.json.from_json()` encode and decode JSON the same way Shiny does for its messages to the browser, including `NaN` as `null`, NumPy numbers, dates, and `orjson.Fragment` values. `to_json()` takes a `default=` function for values it can't encode, such as `bytes`. Packages that send their own messages, such as shinywidgets, can use them instead of their own encoder (#PRNUM).
+
 ### Improvements
 
 * Apps load faster: Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves, including those from other packages (such as `shinychat`) and from your app's `static_assets` (#2636).
