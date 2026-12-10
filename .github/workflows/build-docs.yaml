@@ -63,13 +63,12 @@ jobs:
           ref: main
           path: shinylive-repo
 
-      - name: Update shinylive's copy of shiny and htmltools
+      - name: Update shinylive's copy of shiny
         if: github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request'
         run: |
           cd shinylive-repo
           make submodules
           make submodules-pull-shiny
-          make submodules-pull-htmltools
 
       - name: Build shinylive
         if: github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request'
