@@ -41,6 +41,7 @@ from ._connection import Connection, StarletteConnection
 from ._error import ErrorMiddleware
 from ._shinyenv import is_pyodide
 from ._utils import guess_mime_type, is_async_callable, is_test_mode, sort_keys_length
+from ._websocket_origin import log_cross_origin_once, websocket_handshake_origin_action
 from .bookmark._global import as_bookmark_dir_fn
 from .bookmark._restore_state import RestoreContext, restore_context
 from .bookmark._types import (
@@ -456,6 +457,17 @@ class App:
         """
         Callback which is invoked when a new WebSocket connection is established.
         """
+        action = websocket_handshake_origin_action(ws.headers, ws.scope.get("scheme"))
+        if action != "allow":
+            log_cross_origin_once(ws.headers, action)
+        if action == "reject":
+            # Rejecting the handshake before accept() makes the ASGI server
+            # respond to the upgrade request with a 403, and Starlette/
+            # uvicorn (unlike R's httpuv) never continue the upgrade after
+            # that: the session below is never reached.
+            await ws.close()
+            return
+
         await ws.accept()
         conn = StarletteConnection(ws)
         session = self._create_session(conn)
