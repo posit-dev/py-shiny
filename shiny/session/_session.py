@@ -175,7 +175,7 @@ class DownloadInfo:
 
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
-        self.values: dict[str, Any] = {}
+        self.values: dict[str, orjson.Fragment | None] = {}
         self.errors: dict[str, Any] = {}
         self.input_messages: list[dict[str, Any]] = []
 
@@ -215,7 +215,10 @@ class OutBoundMessageQueues:
         self.input_messages.clear()
 
     def set_value(self, id: str, value: Any) -> None:
-        self.values[id] = value
+        """
+        Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
+        """
+        self.values[id] = encode_or_raise(value, what=f"the value of output '{id}'")
         # remove from self.errors
         if id in self.errors:
             del self.errors[id]
@@ -640,7 +643,9 @@ class Session(ABC):
         type
             The type of message to send.
         message
-            The message to send. To send JSON you've already encoded, pass it as an
+            The message to send. If it holds a value that can't be sent as JSON (such
+            as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
+            To send JSON you've already encoded, pass it as an
             ``orjson.Fragment``: it's embedded in the message as-is instead of being
             encoded again, and the JavaScript handler receives the parsed object.
             It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
@@ -1853,10 +1858,11 @@ class AppSession(Session):
         type: str,
         message: MappingOrFragment,
     ) -> None:
-        await self._send_message({"custom": {type: message}})
+        encoded = encode_or_raise(message, what=f"custom message '{type}'")
+        await self._send_message({"custom": {type: encoded}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
-        message_str = encode_message_dict(message)
+        message_str = encode_value(message).decode()
         if self._debug:
             _print_debug(
                 "SEND: "
@@ -2532,26 +2538,23 @@ class SessionProxy(Session):
         return wrapper
 
 
-def encode_message_dict(message: dict[str, object]) -> str:
+def encode_or_raise(value: object, *, what: str) -> orjson.Fragment:
     """
-    JSON-encode a message for the client, one top-level value at a time.
+    `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
+    that names `what` couldn't be sent (e.g. "the value of output 'plot'").
 
-    A value that can't be encoded is left out, with a `SessionWarning` naming its
-    key, so it doesn't stop the rest of the message from reaching the browser.
+    Encoding where the value is handed over, rather than when the message is sent,
+    raises the error in the context that produced the value: an output's error shows
+    in that output, and a `send_custom_message()` error is raised at the caller.
     """
-    fragments: dict[str, orjson.Fragment] = {}
-    for key, value in message.items():
-        try:
-            fragments[key] = orjson.Fragment(encode_value(value))
-        except orjson.JSONEncodeError as e:
-            # `orjson` keeps the `default=` hook's clearer message as the cause
-            reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
-            warnings.warn(
-                f"Left `{key}` out of the message to the browser: {reason}",
-                SessionWarning,
-                stacklevel=2,
-            )
-    return orjson.dumps(fragments).decode()
+    try:
+        return orjson.Fragment(encode_value(value))
+    except orjson.JSONEncodeError as e:
+        # `orjson` keeps the `default=` hook's clearer message as the cause
+        reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
+        # `from None`: `reason` says it all, and the chained tracebacks would only
+        # point into `orjson`
+        raise TypeError(f"Can't send {what} to the browser: {reason}") from None
 
 
 def encode_value(value: object) -> bytes:
@@ -3332,7 +3335,7 @@ class Outputs:
                             # Call the app's renderer function
                             value = await renderer.render()
 
-                    session._outbound_message_queues.set_value(output_name, value)
+                        session._outbound_message_queues.set_value(output_name, value)
 
                 except SilentOperationInProgressException:
                     session._send_progress(

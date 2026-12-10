@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * A `NaN` or infinite number, including a NumPy float, is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error (#2614).
 
-* When a message to the browser holds a value that can't be sent, such as a `set`, Shiny now leaves out that part of the message (e.g. all output values of that update, or that custom message) with a warning that names it, and still sends the other parts. It used to raise `TypeError`, which closed the session. Integers beyond 64 bits and strings with lone surrogates are now left out the same way; they used to be sent, but the browser rounds such integers anyway (#2614).
+* An output whose value can't be sent to the browser, such as a custom renderer's value holding a `set`, now shows an error in that output (`Can't send the value of output 'tags' to the browser: Object of type set is not JSON serializable`), and the other outputs keep updating. It used to raise a `TypeError` that closed the session. `session.send_custom_message()` still raises in this case, now naming the message type. Integers beyond 64 bits and strings with lone surrogates now count as values that can't be sent; the browser rounds such integers anyway (#2614).
 
 * With `debug=True`, logging a message that holds a character the console can't show, such as an emoji when Windows sends output to a file, no longer raises `UnicodeEncodeError` and stops the message. The character is printed escaped instead (#2614).
 

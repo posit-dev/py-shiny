@@ -144,9 +144,9 @@ session ids get a 404.
 
 ## Server -> client messages
 
-All of them go through `AppSession._send_message` (async, `encode_message_dict()`,
-logs `SEND:` when `debug=True`) or `_send_message_sync`. `encode_message_dict()`
-uses `orjson`, and leaves out the parts `orjson` can't encode (see Pitfalls). The sync version uses
+All of them go through `AppSession._send_message` (async, `encode_value()`,
+logs `SEND:` when `debug=True`) or `_send_message_sync`. `encode_value()` uses
+`orjson` and raises for values it can't encode (see Pitfalls). The sync version uses
 `_utils.run_coro_hybrid`, which runs the send right away up to its first await
 instead of scheduling a task. `SessionProxy` forwards everything to the root;
 only `send_input_message` (`ns(id)`), `set_message_handler`, and `dynamic_route`
@@ -343,12 +343,17 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   fallback: what `orjson` still rejects is either unencodable (a `set`, a
   `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
   rounds anyway; strings with lone surrogates, which aren't valid Unicode).
-  Instead, `encode_message_dict()` encodes each top-level value of the message
-  (`values`, `errors`, `inputMessages`, `custom`) on its own and joins them as
-  `orjson.Fragment`s. A top-level value that fails is left out with a
-  `SessionWarning` naming its key, so e.g. a bad custom message doesn't stop the
-  outputs; one bad output still drops all of that update's `values`. It is
-  deliberately one level, not recursive.
+  Values from app code are encoded where they're handed over, by
+  `encode_or_raise()`, so a failure is raised in the context that produced the
+  value, with a `TypeError` naming it: `OutBoundMessageQueues.set_value()` runs
+  inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
+  becomes that output's error (other outputs and the session are unaffected)
+  and the span records it, and
+  `send_custom_message()` raises at its caller (so in an Effect it closes the
+  session like any other Effect error). `values` therefore holds
+  `orjson.Fragment`s; `test_values` keeps the raw values for snapshots.
+  Everything else (input updates, Shiny's own messages) is encoded in
+  `_send_message()`, where a failure raises and closes the session.
   Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but
