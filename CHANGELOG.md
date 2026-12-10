@@ -9,73 +9,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
-* Python 3.10 is no longer supported. The minimum supported Python version is now 3.11 (#2519).
+* Shiny apps now reject WebSocket connections opened by web pages on other sites, which could previously connect to an app with the visitor's cookies and network access (Cross-Site WebSocket Hijacking). A connection is refused with HTTP 403 when its `Origin` header does not match the host the request was sent to. If an app behind a reverse proxy now loads and then immediately disconnects, the proxy is rewriting the `Host` header: have it forward the original host (as `Host` or `X-Forwarded-Host`), or list the app's public origin in the new `SHINY_WEBSOCKET_ALLOWED_ORIGINS` environment variable (comma-separated). To log such connections instead of refusing them, set the `SHINY_WEBSOCKET_CHECK_ORIGIN` environment variable to `"warn"`; to turn the check off, set it to `"off"`. Apps hosted on Posit products (Posit Connect, Posit Workbench, Posit Cloud, and shinyapps.io) are not affected. Previewing an app in Positron in a browser (outside Posit Workbench) requires Positron 2026.12.0 or later (GHSA-xw4g-jm23-rc4c).
 
-* `reactive.poll()` and `reactive.file_reader()` no longer call `poll_func` when the decorator is applied; the first value comes from the first poll, in the first reactive flush. Until then, reading the decorated function raises a silent exception. Reading it from inside an output, calc, or effect works as before: the reader waits for the first poll and runs again once it lands. Code that reads it outside the reactive runtime, for example in `reactive.isolate()` while the server function runs, now raises instead of getting the value; move that read into a calc or effect. For `reactive.file_reader()`, a missing file no longer raises when the decorator is applied; the error is raised when the value is read (#2576).
+* Python 3.10 is no longer supported; Shiny now requires Python 3.11 or later (#2519).
 
-* Shiny apps now reject WebSocket connections opened by web pages on other sites, which could previously connect to an app with the visitor's cookies and network access (Cross-Site WebSocket Hijacking). A connection is refused with HTTP 403 when its `Origin` header does not match the host the request was sent to. If an app behind a reverse proxy now loads and then immediately disconnects, the proxy is rewriting the `Host` header: have it forward the original host (as `Host` or `X-Forwarded-Host`), or list the app's public origin in the new `SHINY_WEBSOCKET_ALLOWED_ORIGINS` environment variable (comma-separated). To log such connections instead of refusing them, set the `SHINY_WEBSOCKET_CHECK_ORIGIN` environment variable to `"warn"`; to turn the check off, set it to `"off"`. Apps hosted on Posit products (Posit Connect, Posit Workbench, and Posit Cloud) are not affected. Previewing an app in Positron in a browser (outside Posit Workbench) requires Positron 2026.12.0 or later.
+* `reactive.poll()` and `reactive.file_reader()` no longer check for a new value as soon as the decorator is applied; the first check now happens in the session's first reactive flush. Outputs, calcs, and effects that read the value are unaffected. Code that reads it elsewhere before then, such as inside `reactive.isolate()` directly in the server function, now raises instead of getting the value: move that read into a calc or effect. `reactive.file_reader()` also no longer raises when the decorator is applied to a missing file; the error is raised when the value is read, and clears once the file exists (#2576).
 
 ### Lifecycle changes
 
-* The first argument of `reactive.invalidate_later()` is renamed from `delay` to `delay_secs`, to make clear that it is in seconds, not milliseconds. Passing `delay=` still works but emits a `ShinyDeprecationWarning`. Calls that pass the delay by position are unaffected (#2604).
+* `reactive.invalidate_later()`'s first argument is renamed from `delay` to `delay_secs`, to make clear it's in seconds, not milliseconds. Passing `delay=` still works but is deprecated (#2604).
 
 ### New features
 
-* Python 3.15 is now supported and tested in CI (#2519).
+* New `reactive.debounce()` and `reactive.throttle()` limit how often a fast-changing value, such as text being typed or a slider being dragged, reruns the slow work that depends on it. `debounce` waits until the value stops changing for a set time; `throttle` lets a change through at most once per time window. Put them under `@reactive.calc`, or call them on an existing input or calc, as in `reactive.debounce(input.search, 0.5)` (#564).
 
-* Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves: its own, those of other packages' components (such as `shinychat`), and those in App provided `static_assets` folders. Files are compressed as they stream from disk, so large files don't use extra memory. Pages and session messages are not compressed. (#2636)
+* Python 3.15 is now supported (#2519).
 
-* Added `reactive.debounce()` and `reactive.throttle()`, decorators that slow down how often a reactive function invalidates its readers. They go below `@reactive.calc`; effects and outputs read the debounced calc instead (an effect reacts to it with `@reactive.event()`). To limit an existing calc or input, call them directly, as in `reactive.debounce(input.text, 0.5)`, which returns a calc. `debounce` waits until the changes stop for a set time; `throttle` lets a change through at most once per time window. Use them when a value changes often (typing, slider drags, plot hover) and the work that reads it is slow. Under OpenTelemetry, the calc above them records its span as `reactive.calc debounce <name>` or `reactive.calc throttle <name>`; the reactives behind them record none. (#564)
+### Improvements
 
-### Bug fixes and minor improvements
+* On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open (#2651).
 
-* On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open. (#2651)
+* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key. Reported by @aeonframework (GHSA-74pg-mp2r-j78f).
 
-* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key (GHSA-74pg-mp2r-j78f). Reported by @aeonframework.
+* Apps load faster: Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves, including those from other packages (such as `shinychat`) and from your app's `static_assets` (#2636).
+
+* Shiny pages now load the minified `shiny.min.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source. (Thanks, @rvben!) (#2620)
+
+* The `shiny` package is about 100 files and 1.8 MB smaller, which speeds up deploys to platforms that pay a cost per file (#2635, #2637).
+
+* Shiny can now be installed alongside `orjson` 3.10.2 or later (previously 3.10.7), such as in Pyodide 0.27 (#2594).
+
+* `playwright.controller.InputCheckboxGroup.expect_selected()`, and similar `expect_*()` methods, expect values in the order they appear on the page. When you give the right values in the wrong order, the error message now says so (#2632).
+
+* A malformed message from the browser now closes the session with a clear error, such as `Message 'method' must be a string.`, instead of an unrelated `TypeError` traceback (#2607).
+
+### Bug fixes
+
+* Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642).
+
+* `reactive.poll()` now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
+
+* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them, such as an output in a tab that hasn't been opened yet, or one whose render function is defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action (#2649).
+
+* A compact output, such as a one-line `@render.text`, no longer briefly grows to the busy spinner's size and back on every quick recalculation (#2649).
+
+* An empty `@render.ui` output now shows a busy spinner while it calculates, instead of staying blank (#2649).
+
+* Modal dialogs, such as those from `ui.modal_show()`, now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers (#2649).
+
+* `ui.input_file(multiple=True)`'s progress bar no longer jumps back to 0% each time the next file starts uploading (#2649).
 
 * Saving a server bookmark no longer changes the current value of a `ui.input_file()`. Before, each file's `datapath` was cut down to its bare file name after the save.
 
-* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them. This happened for an output in a tab that hadn't been opened yet, or an output whose render function was defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action. (#2649)
+* Date and datetime sliders, both single-value and range, now restore their bookmarked values instead of resetting to their minimum. (Thanks, @rvben!) (#2612)
 
-* Busy spinners are less jumpy: a compact output, such as a one-line `@render.text`, no longer briefly grows to the spinner's size and back on every quick recalculation. An empty `@render.ui` output now shows a spinner while it calculates, instead of staying blank. (#2649)
+* Restoring a bookmark no longer errors on a `ui.input_selectize()` or replaces its choices with the saved selection; the choices are kept and the selection is restored (#2609).
 
-* Modal dialogs, such as those from `ui.modal_show()`, now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers. (#2649)
+* `ui.update_selectize(server=True)` now restores a bookmarked selection when `selected=` isn't given and the bookmarked value is one of the new `choices`, instead of selecting the first choice (#2630).
 
-* When uploading several files at once with `ui.input_file(multiple=True)`, the progress bar no longer jumps back to 0% as each file starts. (#2649)
+* A module's bookmark callback (such as one from `session.bookmark.on_bookmarked()`) that replaces a cancelled one no longer runs twice on each bookmark. (Thanks, @archit15singh!) (#2619)
 
-* Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). More generally, reads inside `reactive.isolate()` (which `@reactive.event` also uses) no longer stay registered on the values they read, and `on_invalidate()` callbacks registered inside the block now run when it exits, instead of whenever a value it read next changes, or never. (#2642)
+* Bookmark callbacks registered on a module session after the module is destroyed no longer keep running on every later bookmark; Shiny now warns and skips them. To keep the callback, register it from a new module session (#2628).
 
-* The `shiny` wheel no longer ships files that nothing loads (separate datepicker language files, which the datepicker script already includes, and files for a showcase mode py-shiny doesn't have), so it has about 90 fewer files. This speeds up deploys to platforms that pay a cost per file. (#2637)
+* `ui.input_text_area()` no longer puts an inline `width: 100%` on the `<textarea>` when `width=` isn't given, so your own CSS width rules for it now take effect. The default look is unchanged. Tests that call `playwright.controller.InputTextArea.expect_width(None)` on such a textarea need updating. (Thanks, @Rodrigo-Palma!) (#2507)
 
-* Fixed duplicate bookmark notifications after a module cancels and replaces a callback. (Thanks, @archit15singh!) (#2619)
+* `playwright.controller.NavPanel.click()` now works when `ui.page_navbar()` or `ui.navset_bar()` has collapsed its tabs behind the toggler button, as happens in windows or iframes narrower than 768px (#2597).
 
-* Registering a bookmark callback on a destroyed module session now warns and skips the registration. If the callback is still needed, register it from a new module session (#2628).
+* The `js-react` package template no longer throws a browser error when its output is empty. (Thanks, @archit15singh!) (#2618)
 
-* Fixed a browser error in the `js-output` package template when its render function returns `None`. The output is now empty (#2629).
-
-* Date and datetime sliders now restore their bookmarked values instead of resetting to their minimum. This applies to both single-value and range sliders. (Thanks, @rvben!) (#2612)
-
-* Restoring a bookmark containing `ui.input_selectize()` now preserves the available choices and restores only the selection. Previously, single selections and empty multi-selections saved as `null` caused an error, while multi-selections replaced the available choices with the saved values (#2609).
-
-* Shiny pages now load the minified `shiny.min.js` instead of `shiny.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source through the bundled source map. (Thanks, @rvben!) (#2620)
-
-* `ui.update_selectize(server=True)` now selects the bookmarked value when a bookmark is restored and `selected=` is not given, if that value is one of the new `choices`. This only applies during the session's first reactive flush. Before, it selected the first choice, so a selectize input that gets its choices from the server lost its saved selection (#2630).
-
-* Lowered the minimum `orjson` version from 3.10.7 to 3.10.2. Shiny uses only `orjson.dumps()`, `orjson.loads()`, and `OPT_SORT_KEYS`, which all predate 3.10, and 3.10.2 fixes a crash serializing `str` that 3.10.1 introduced. The lower floor lets Shiny install alongside packages or environments that ship an older `orjson`, such as Pyodide 0.27 (#2594).
-
-* `playwright.controller.NavPanel.click()` now expands a navbar that has collapsed behind its toggler button before clicking the tab, as it already opened a closed dropdown. `ui.page_navbar()` and `ui.navset_bar()` collapse their tabs below 768px wide, so clicking a tab in a narrow window or iframe used to fail (#2597).
-
-* `playwright.controller.InputCheckboxGroup.expect_selected()` (and other similar `expect_*()` methods) requires its values to be listed in the order they appear on the page, such as choices order. When the right values are given in the wrong order, the error message now says so and shows the expected and found values (#2632).
-
-* `playwright.controller.OutputPlot` now finds a plot output by its `shiny-plot-output` class alone (#2596).
-
-* Fixed a browser error in the `js-react` package template when its output receives an empty value. (Thanks, @archit15singh!) (#2618)
-
-* When a client message's `method` is not a string, the session now prints `Message 'method' must be a string.` and closes, instead of printing an unrelated `TypeError` traceback. A client message that is not a JSON object (such as `1`) now prints `Message does not contain 'method'.` and closes the session the same way (#2607).
-
-* `ui.input_text_area()` now puts an inline `width:100%` style on the `<textarea>` when `width=` is given, instead of when it is not. The default rendered width is unchanged, since Bootstrap's `.form-control` rule already makes the field fill its container. What changes is which CSS wins: without `width=`, your own width rule for the textarea now takes effect; with `width=`, the inline style overrides it. `playwright.controller.InputTextArea.expect_width()` now checks for the inline style in the new case, so tests that call `expect_width(None)` on a textarea without `width=` need updating. The `cols` documentation now says that `.form-control` overrides it. (Thanks, @Rodrigo-Palma!) (#2507)
-
-* `reactive.poll()` now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
+* The `js-output` package template no longer throws a browser error when its render function returns `None` (#2629).
 
 ## [1.9.0] - 2026-10-29
 
