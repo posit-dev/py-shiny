@@ -63,6 +63,8 @@ def to_json(
     TypeError
         If `value` holds something that can't be encoded, including an integer beyond
         64 bits (which the browser would round) or a string with a lone surrogate.
+    UnicodeDecodeError
+        If an `orjson.Fragment` in `value` isn't UTF-8.
     """
     try:
         return _to_json_bytes(value, default=default).decode()
