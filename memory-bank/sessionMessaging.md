@@ -349,11 +349,12 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
   becomes that output's error (other outputs and the session are unaffected)
   and the span records it, and
-  `send_custom_message()` raises at its caller (so in an Effect it closes the
-  session like any other Effect error). `values` therefore holds
-  `orjson.Fragment`s; `test_values` keeps the raw values for snapshots.
-  Everything else (input updates, Shiny's own messages) is encoded in
-  `_send_message()`, where a failure raises and closes the session.
+  `send_custom_message()` and `add_input_message()` (behind `ui.update_*()`)
+  raise at their caller (so in an Effect they close the session like any
+  other Effect error). `values` and the queued input updates therefore hold
+  `orjson.Fragment`s; `test_values` keeps the raw values for snapshots. Only
+  Shiny's own messages are encoded in `_send_message()`, where a failure
+  raises and closes the session.
   Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but

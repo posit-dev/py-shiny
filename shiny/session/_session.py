@@ -256,7 +256,11 @@ class OutBoundMessageQueues:
             self.test_silent.discard(id)
 
     def add_input_message(self, id: str, message: MappingOrFragment) -> None:
-        self.input_messages.append({"id": id, "message": message})
+        """
+        Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
+        """
+        encoded = encode_or_raise(message, what=f"the update to input '{id}'")
+        self.input_messages.append({"id": id, "message": encoded})
 
 
 # ======================================================================================
@@ -2545,7 +2549,8 @@ def encode_or_raise(value: object, *, what: str) -> orjson.Fragment:
 
     Encoding where the value is handed over, rather than when the message is sent,
     raises the error in the context that produced the value: an output's error shows
-    in that output, and a `send_custom_message()` error is raised at the caller.
+    in that output, and a `send_custom_message()` or input update error is raised at
+    the caller.
     """
     try:
         return orjson.Fragment(encode_value(value))

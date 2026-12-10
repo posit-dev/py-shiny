@@ -25,6 +25,7 @@ from shiny._namespaces import ResolvedId
 from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
 from shiny.render.renderer import Jsonifiable, Renderer
+from shiny.session import session_context
 from shiny.types import SilentException
 
 from .otel_helpers import get_exported_spans, patch_otel_tracing_state
@@ -537,6 +538,20 @@ async def test_send_custom_message_embeds_fragment_as_object():
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+@pytest.mark.asyncio
+async def test_input_update_that_cant_be_encoded_raises_naming_the_input():
+    sess = App(ui.TagList(), None)._create_session(MockConnection())
+
+    with session_context(sess), pytest.raises(TypeError) as excinfo:
+        ui.update_numeric("n", value=2**70)
+
+    assert str(excinfo.value) == (
+        "Can't send the update to input 'n' to the browser: "
+        "Integer exceeds 64-bit range"
+    )
+    assert sess._outbound_message_queues.input_messages == []
 
 
 class CountMessage(TypedDict):
