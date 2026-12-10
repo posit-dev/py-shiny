@@ -15,11 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Added `reactive.debounce()` and `reactive.throttle()`, decorators that slow down how often a reactive function invalidates its readers. They go below `@reactive.calc`; effects and outputs read the debounced calc instead (an effect reacts to it with `@reactive.event()`). To limit an existing calc or input, call them directly, as in `reactive.debounce(input.text, 0.5)`, which returns a calc. `debounce` waits until the changes stop for a set time; `throttle` lets a change through at most once per time window. Use them when a value changes often (typing, slider drags, plot hover) and the work that reads it is slow. Under OpenTelemetry, the calc above them records its span as `reactive.calc debounce <name>` or `reactive.calc throttle <name>`; the reactives behind them record none. (#564)
 
+* `session.send_custom_message()` now accepts JSON you've already encoded, wrapped in an `orjson.Fragment`. It's embedded in the message as-is, so the JavaScript handler receives the parsed object, and a large payload isn't encoded a second time on the server and parsed a second time in the browser (#2614).
+
+  ```python
+  await session.send_custom_message("my-handler", orjson.Fragment(encoded))
+  ```
+
 ### Bug fixes and minor improvements
 
 * `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
 
-* A `float` that is `NaN` or infinite is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error. NumPy floats (such as `numpy.float64("nan")`) are not covered by this fix (#2614).
+* A `float` that is `NaN` or infinite is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error. This doesn't apply to a message that also holds a value only Python's built-in `json` module can encode, such as a NumPy float (`numpy.float64("nan")`), a dict with non-string keys, or an integer beyond 64 bits; such a message is encoded as before, `NaN` included (#2614).
 
 * Lowered the minimum `orjson` version from 3.10.7 to 3.10.2. Shiny uses only `orjson.dumps()`, `orjson.loads()`, `orjson.Fragment`, and `OPT_SORT_KEYS`, which all predate 3.10, and 3.10.2 fixes a crash serializing `str` that 3.10.1 introduced. The lower floor lets Shiny install alongside packages or environments that ship an older `orjson`, such as Pyodide 0.27 (#2594).
 

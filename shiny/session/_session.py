@@ -602,7 +602,9 @@ class Session(ABC):
 
     @add_example(example_name="session_send_custom_message")
     @abstractmethod
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self, type: str, message: dict[str, object] | orjson.Fragment
+    ) -> None:
         """
         Send a message to the client.
 
@@ -611,7 +613,9 @@ class Session(ABC):
         type
             The type of message to send.
         message
-            The message to send.
+            The message to send. To send JSON you've already encoded, pass it as an
+            ``orjson.Fragment``: it's embedded in the message as-is instead of being
+            encoded again, and the JavaScript handler receives the parsed object.
 
         Note
         ----
@@ -1729,7 +1733,9 @@ class AppSession(Session):
         msg: dict[str, object] = {"progress": {"type": type, "message": message}}
         self._send_message_sync(msg)
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self, type: str, message: dict[str, object] | orjson.Fragment
+    ) -> None:
         await self._send_message({"custom": {type: message}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
@@ -2301,7 +2307,9 @@ class SessionProxy(Session):
     def _send_progress(self, type: str, message: object) -> None:
         self._root_session._send_progress(type, message)  # pyright: ignore
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self, type: str, message: dict[str, object] | orjson.Fragment
+    ) -> None:
         await self._root_session.send_custom_message(type, message)
 
     def _increment_busy_count(self) -> None:

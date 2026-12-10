@@ -148,6 +148,16 @@ async def test_send_message_pre_encoded_json_beside_stdlib_only_value():
     }
 
 
+@pytest.mark.asyncio
+async def test_send_custom_message_embeds_fragment_as_object():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    await sess.send_custom_message("x", orjson.Fragment(b'{"a":[1,2]}'))
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
 class RecordingConnection(MockConnection):
     def __init__(self):
         super().__init__()
