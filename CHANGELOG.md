@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * The `js-output` package template no longer throws a browser error when its render function returns `None` (#2629).
 
+* With `bookmark_store="server"`, restoring a bookmark no longer gives two `ui.input_file()` inputs the same file when their uploads share a file type, such as one `.csv` each. Previously the last input's file replaced the others'. (Thanks, @SAMARTHJAISWAL!) (#2615)
+
 ## [1.9.0] - 2026-10-29
 
 ### Breaking changes
