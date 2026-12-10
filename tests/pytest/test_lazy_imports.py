@@ -24,13 +24,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def run_python(code: str) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True
-    )
-    assert result.returncode == 0, result.stderr
-
-
 def test_import_shiny_defers_heavy_modules() -> None:
     run_python("""
 import sys
@@ -78,3 +71,10 @@ assert "shinychat" not in sys.modules
 _ = ui.Chat
 assert "shinychat" in sys.modules
 """)
+
+
+def run_python(code: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
