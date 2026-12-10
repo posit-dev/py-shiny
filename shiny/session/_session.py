@@ -625,7 +625,9 @@ class Session(ABC):
     @add_example(example_name="session_send_custom_message")
     @abstractmethod
     async def send_custom_message(
-        self, type: str, message: dict[str, object] | orjson.Fragment
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
     ) -> None:
         """
         Send a message to the client.
@@ -1838,7 +1840,9 @@ class AppSession(Session):
         self._send_message_sync(msg)
 
     async def send_custom_message(
-        self, type: str, message: dict[str, object] | orjson.Fragment
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
     ) -> None:
         await self._send_message({"custom": {type: message}})
 
@@ -2011,9 +2015,9 @@ class AppSession(Session):
             # written during the send stays queued for the next message. Output ids
             # are `ResolvedId`, which `orjson` rejects as keys, so make them `str`.
             message: dict[str, object] = {
-                "values": {str.__str__(k): v for k, v in omq.values.items()},
+                "values": {str(k): v for k, v in omq.values.items()},
                 "inputMessages": list(omq.input_messages),
-                "errors": {str.__str__(k): v for k, v in omq.errors.items()},
+                "errors": {str(k): v for k, v in omq.errors.items()},
             }
             omq.reset()
             self._cycle_ended = False
@@ -2417,7 +2421,9 @@ class SessionProxy(Session):
         self._root_session._send_progress(type, message)  # pyright: ignore
 
     async def send_custom_message(
-        self, type: str, message: dict[str, object] | orjson.Fragment
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
     ) -> None:
         await self._root_session.send_custom_message(type, message)
 

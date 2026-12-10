@@ -115,7 +115,9 @@ class ExpressStubSession(Session):
         return
 
     async def send_custom_message(
-        self, type: str, message: dict[str, object] | orjson.Fragment
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
     ) -> None:
         return
 
