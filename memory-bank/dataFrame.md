@@ -66,7 +66,7 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   `"2000-01-02T00:00:00"` where pandas sends `"2000-01-02 00:00:00"`;
   `test_serialize_frame` pins both.
 - The rows stay encoded: `FrameJson["data"]` is an `orjson.Fragment`, which the
-  session embeds in the outgoing message as it is (`encode_message()` in
+  session embeds in the outgoing message as it is (`encode_message_dict()` in
   `shiny/session/_session.py`). A `Fragment` is opaque, so server code that needs
   the rows as Python objects has to round-trip it
   (`orjson.loads(orjson.dumps(fragment))`, as the tests and the test-mode

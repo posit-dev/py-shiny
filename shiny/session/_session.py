@@ -1847,7 +1847,7 @@ class AppSession(Session):
         await self._send_message({"custom": {type: message}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
-        message_str = encode_message(message)
+        message_str = encode_message_dict(message)
         if self._debug:
             print(
                 "SEND: "
@@ -2523,36 +2523,80 @@ class SessionProxy(Session):
         return wrapper
 
 
-def encode_message(message: dict[str, object]) -> str:
+def encode_message_dict(message: dict[str, object]) -> str:
     """
     JSON-encode a message for the client.
+
+    A key/value pair (or list item) that can't be encoded is left out, with a
+    `SessionWarning` naming it, so it doesn't stop the rest of the message, such as
+    other outputs, from reaching the browser.
+    """
+    return _encode_leaving_out_bad_parts(message, path="").decode()
+
+
+def encode_value(value: object) -> bytes:
+    """
+    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
+    `TypeError`) if it can't be encoded.
 
     `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
     (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
     (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them.
-
-    `orjson` rejects integers beyond 64 bits and lone surrogates, which `json`
-    accepts, so a message holding one goes through `json` instead. That rare path is
-    slower, and sends a `NaN` or infinity as a bare `NaN`/`Infinity`, as before.
+    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
+    browser would round them anyway) and strings with lone surrogates.
     """
+    return orjson.dumps(
+        value,
+        default=orjson_default,
+        option=orjson.OPT_NON_STR_KEYS,
+    )
+
+
+def _encode_leaving_out_bad_parts(value: object, path: str) -> bytes:
     try:
-        return orjson.dumps(
-            message,
-            default=orjson_default,
-            option=orjson.OPT_NON_STR_KEYS,
-        ).decode()
-    except orjson.JSONEncodeError:
-        return json.dumps(message, default=json_default)
+        return encode_value(value)
+    except orjson.JSONEncodeError as e:
+        error = e
+    # Only a failed encode gets here, so the extra passes cost nothing normally
+    if isinstance(value, dict):
+        pairs: dict[object, orjson.Fragment] = {}
+        for key, item in cast("dict[object, object]", value).items():
+            item_path = f"{path}.{key}" if path else str(key)
+            try:
+                # Checks the key on its own
+                encode_value({key: None})
+            except orjson.JSONEncodeError as e:
+                _warn_left_out(item_path, e)
+                continue
+            encoded = _encode_part(item, item_path)
+            if encoded is not None:
+                pairs[key] = orjson.Fragment(encoded)
+        return encode_value(pairs)
+    if isinstance(value, (list, tuple)):
+        items: list[orjson.Fragment] = []
+        for i, item in enumerate(cast("list[object] | tuple[object, ...]", value)):
+            encoded = _encode_part(item, f"{path}[{i}]")
+            if encoded is not None:
+                items.append(orjson.Fragment(encoded))
+        return encode_value(items)
+    raise error
 
 
-def json_default(value: object) -> object:
-    """
-    `json.dumps(default=)` hook: the Python form of values that `orjson` encodes but
-    `json` doesn't (a `Fragment`, `datetime`, `numpy.int64`, ...).
-    """
-    return orjson.loads(
-        orjson.dumps(value, default=orjson_default, option=orjson.OPT_NON_STR_KEYS)
+def _encode_part(value: object, path: str) -> bytes | None:
+    try:
+        return _encode_leaving_out_bad_parts(value, path)
+    except orjson.JSONEncodeError as e:
+        _warn_left_out(path, e)
+        return None
+
+
+def _warn_left_out(path: str, error: orjson.JSONEncodeError) -> None:
+    # `orjson` keeps the `default=` hook's clearer message as the cause
+    reason = error.__cause__ if isinstance(error.__cause__, TypeError) else error
+    warnings.warn(
+        f"Left `{path}` out of the message to the browser: {reason}",
+        SessionWarning,
+        stacklevel=2,
     )
 
 

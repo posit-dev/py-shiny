@@ -6,7 +6,7 @@ import datetime
 import enum
 import json
 import uuid
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 import orjson
@@ -19,6 +19,7 @@ from shiny._namespaces import ResolvedId
 from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
 from shiny.session import _session as session_module
+from shiny.session._session import SessionWarning
 from shiny.types import SilentException
 
 
@@ -216,18 +217,21 @@ async def test_send_message_numpy_scalars_are_plain_numbers():
 
 
 @pytest.mark.asyncio
-async def test_send_message_numpy_scalar_beside_stdlib_only_value():
-    text = await sent_text({"custom": {"x": [np.int64(2), 2**70]}})
+async def test_send_message_numpy_scalar_beside_left_out_value():
+    with pytest.warns(SessionWarning, match=r"`custom\.x\[1\]`.*64-bit"):
+        text = await sent_text({"custom": {"x": [np.int64(2), 2**70]}})
 
-    assert strict_json_loads(text) == {"custom": {"x": [2, 1180591620717411303424]}}
+    assert strict_json_loads(text) == {"custom": {"x": [2]}}
 
 
 @pytest.mark.asyncio
 async def test_send_message_iterable_is_not_listified():
     # Listifying iterables, as Jupyter's encoder does, would send a data frame as just
     # its column names
-    with pytest.raises(TypeError, match="DataFrame"):
-        await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
+    with pytest.warns(SessionWarning, match="`custom.x`.*DataFrame"):
+        text = await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
+
+    assert strict_json_loads(text) == {"custom": {}}
 
 
 class Point(NamedTuple):
@@ -244,61 +248,65 @@ class StrColor(str, enum.Enum):
     [
         ({1: "a"}, {"1": "a"}),
         ({StrColor.RED: 1}, {"red": 1}),
-        (2**70, 1180591620717411303424),
         (np.float64(1.5), 1.5),
         (np.float64("nan"), None),
         (np.float64("-inf"), None),
         (Point(1, 2), [1, 2]),
-        ("\ud800", "\ud800"),
     ],
     ids=[
         "non-str key",
         "str enum key",
-        "int beyond 64 bits",
         "float subclass",
         "float subclass nan",
         "float subclass infinity",
         "namedtuple",
-        "lone surrogate",
     ],
 )
 @pytest.mark.asyncio
-async def test_send_message_values_only_the_stdlib_encoder_accepts(
-    value: object, want: object
-):
+async def test_send_message_values_orjson_needs_help_with(value: object, want: object):
     text = await sent_text({"custom": {"x": value}})
 
     assert strict_json_loads(text) == {"custom": {"x": want}}
 
 
 @pytest.mark.asyncio
-async def test_send_message_pre_encoded_json_beside_stdlib_only_value():
-    # One batched message can hold a data frame's rows and another output's value
-    text = await sent_text({"values": {"df": orjson.Fragment(b"[[1]]"), "n": 2**70}})
+async def test_send_message_leaves_out_only_the_bad_parts():
+    # One bad value must not stop the rest of a batched message (other outputs, a
+    # data frame's rows, other input updates) from being sent
+    with pytest.warns(SessionWarning) as record:
+        text = await sent_text(
+            {
+                "values": {
+                    "df": {"data": orjson.Fragment(b"[[1]]")},
+                    "nan": float("nan"),
+                    "big": 2**70,
+                    "set": {1},
+                },
+                "inputMessages": [
+                    {"id": "s", "message": {"value": "\ud800"}},
+                    {"id": "t", "message": {"value": np.int64(1)}},
+                ],
+                "custom": {"x": {2**70: 1, "ok": 2}},
+            }
+        )
 
+    assert [str(w.message) for w in record] == [
+        "Left `values.big` out of the message to the browser: "
+        "Integer exceeds 64-bit range",
+        "Left `values.set` out of the message to the browser: "
+        "Object of type set is not JSON serializable",
+        "Left `inputMessages[0].message.value` out of the message to the browser: "
+        "str is not valid UTF-8: surrogates not allowed",
+        "Left `custom.x.1180591620717411303424` out of the message to the browser: "
+        "Dict integer key must be within 64-bit range",
+    ]
     assert strict_json_loads(text) == {
-        "values": {"df": [[1]], "n": 1180591620717411303424}
-    }
-
-
-@pytest.mark.asyncio
-async def test_send_message_stdlib_fallback_keeps_orjson_only_values():
-    # The big int sends the whole message through `json`; values only `orjson` can
-    # encode must still arrive as they would have
-    text = await sent_text(
-        {
-            "values": {
-                "df": {"data": orjson.Fragment(b"[[1]]")},
-                "n": np.int64(2),
-                "when": datetime.date(2024, 1, 2),
-            },
-            "inputMessages": [{"id": "s", "message": {"value": 2**70}}],
-        }
-    )
-
-    assert strict_json_loads(text) == {
-        "values": {"df": {"data": [[1]]}, "n": 2, "when": "2024-01-02"},
-        "inputMessages": [{"id": "s", "message": {"value": 1180591620717411303424}}],
+        "values": {"df": {"data": [[1]]}, "nan": None},
+        "inputMessages": [
+            {"id": "s", "message": {}},
+            {"id": "t", "message": {"value": 1}},
+        ],
+        "custom": {"x": {"ok": 2}},
     }
 
 
@@ -312,7 +320,7 @@ async def test_send_message_keys_orjson_rejects_beside_pre_encoded_json(
     key: object, want_key: str, monkeypatch: pytest.MonkeyPatch
 ):
     # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
-    # key. The rows must not be decoded so that `json` can encode them.
+    # key. The rows must never be decoded.
     loads = orjson.loads
     decoded: list[object] = []
 
@@ -333,38 +341,38 @@ async def test_send_message_keys_orjson_rejects_beside_pre_encoded_json(
 
 
 @pytest.fixture
-def stdlib_json_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    """The values sent through the slow `json` fallback."""
+def encode_value_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The values `encode_value()` is called with; more than one means a retry."""
     calls: list[object] = []
-    dumps = json.dumps
+    encode_value = session_module.encode_value
 
-    def recording_dumps(obj: object, **kwargs: Any) -> str:
-        calls.append(obj)
-        return dumps(obj, **kwargs)
+    def recording_encode_value(value: object) -> bytes:
+        calls.append(value)
+        return encode_value(value)
 
-    monkeypatch.setattr(session_module.json, "dumps", recording_dumps)
+    monkeypatch.setattr(session_module, "encode_value", recording_encode_value)
     return calls
 
 
 @pytest.mark.asyncio
 async def test_send_message_numpy_floats_and_named_tuples_in_one_pass(
-    stdlib_json_calls: list[object],
+    encode_value_calls: list[object],
 ):
     text = await sent_text(
         {"custom": {"x": [np.float64(1.5), np.float64("nan"), Point(1, 2)] * 100}}
     )
 
-    assert stdlib_json_calls == []
+    assert len(encode_value_calls) == 1
     assert strict_json_loads(text) == {"custom": {"x": [1.5, None, [1, 2]] * 100}}
 
 
 @pytest.mark.asyncio
 async def test_queued_outputs_are_encoded_in_one_pass(
-    stdlib_json_calls: list[object],
+    encode_value_calls: list[object],
 ):
     # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
-    # key, which would send the message through the slow `json` fallback
-    calls = stdlib_json_calls
+    # key, which would make the message be encoded again part by part
+    calls = encode_value_calls
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     omq = sess._outbound_message_queues
@@ -373,7 +381,7 @@ async def test_queued_outputs_are_encoded_in_one_pass(
 
     await sess._send_queued_outputs()
 
-    assert calls == []
+    assert len(calls) == 1
     (text,) = conn.sent
     assert strict_json_loads(text) == {
         "values": {"out": 1},
@@ -384,7 +392,7 @@ async def test_queued_outputs_are_encoded_in_one_pass(
 
 @pytest.mark.asyncio
 async def test_send_message_non_str_keys_in_one_pass(
-    stdlib_json_calls: list[object],
+    encode_value_calls: list[object],
 ):
     # e.g. pandas' `value_counts().to_dict()`
     counts = {i: i for i in range(100)}
@@ -392,23 +400,12 @@ async def test_send_message_non_str_keys_in_one_pass(
 
     text = await sent_text({"custom": {"counts": counts, "keys": keys}})
 
-    assert stdlib_json_calls == []
+    assert len(encode_value_calls) == 1
     assert strict_json_loads(text) == {
         "custom": {
             "counts": {str(i): i for i in range(100)},
             "keys": {"0": "a", "null": "b", "true": "c", "1.5": "d", "red": "e"},
         }
-    }
-
-
-@pytest.mark.asyncio
-async def test_send_message_key_only_the_stdlib_encoder_accepts():
-    text = await sent_text(
-        {"custom": {"x": {2**70: 1}, "rows": orjson.Fragment(b"[1]")}}
-    )
-
-    assert strict_json_loads(text) == {
-        "custom": {"x": {"1180591620717411303424": 1}, "rows": [1]}
     }
 
 
