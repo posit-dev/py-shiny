@@ -14,7 +14,7 @@ from shiny.express import ui
 load_dotenv()
 chat_client = ChatOpenAI(
     api_key=os.environ.get("OPENAI_API_KEY"),
-    model="gpt-4o",
+    model="gpt-6.2-sol",
     system_prompt="You are a helpful assistant.",
 )
 
