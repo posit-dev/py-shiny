@@ -34,6 +34,10 @@ shapes are fixed by R Shiny. py-shiny's own TypeScript in `js/` (e.g.
   `cause_receive()`; `cause_disconnect()` sends `""`, which raises `ConnectionClosed`.
 - `AppSession.__init__` reads the `shiny-server-credentials` header (falling back
   to `rstudio-connect-credentials`) for `session.user`/`session.groups`.
+  `App._on_session_request_cb` 404s `/session/{id}/...` HTTP requests whose
+  credentials name a different user (`AppSession._request_from_session_user`);
+  requests without the header pass, because Shiny Server Pro only sends it on the
+  websocket.
 
 ## The message loop (`AppSession._run_impl`)
 

@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes and minor improvements
 
+* On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open. (#2651)
+
 * Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them. This happened for an output in a tab that hadn't been opened yet, or an output whose render function was defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action. (#2649)
 
 * Busy spinners are less jumpy: a compact output, such as a one-line `@render.text`, no longer briefly grows to the spinner's size and back on every quick recalculation. An empty `@render.ui` output now shows a spinner while it calculates, instead of staying blank. (#2649)
