@@ -28,6 +28,7 @@ from typing import (
     Generator,
     Iterable,
     Literal,
+    Mapping,
     Optional,
     Union,
     cast,
@@ -628,7 +629,7 @@ class Session(ABC):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
         """
         Send a message to the client.
@@ -1844,8 +1845,11 @@ class AppSession(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
+        if not isinstance(message, (dict, orjson.Fragment)):
+            # The encoders only take `dict`s, e.g. not a `MappingProxyType`
+            message = dict(message)
         await self._send_message({"custom": {type: message}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
@@ -2420,7 +2424,7 @@ class SessionProxy(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
         await self._root_session.send_custom_message(type, message)
 

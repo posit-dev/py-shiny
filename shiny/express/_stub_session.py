@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Mapping, Optional
 
 from htmltools import TagChild
 
@@ -117,7 +117,7 @@ class ExpressStubSession(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
         return
 

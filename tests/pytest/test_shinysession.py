@@ -7,7 +7,8 @@ import enum
 import io
 import json
 import uuid
-from typing import NamedTuple
+from types import MappingProxyType
+from typing import Mapping, NamedTuple, TypedDict
 
 import numpy as np
 import orjson
@@ -455,6 +456,28 @@ async def test_send_custom_message_embeds_fragment_as_object():
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+class CountMessage(TypedDict):
+    id: str
+    n: int
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_accepts_any_mapping():
+    # Pyright checks that a `TypedDict` and a read-only `Mapping` are accepted
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    typed: CountMessage = {"id": "a", "n": 1}
+    read_only: Mapping[str, int] = MappingProxyType({"n": 2})
+
+    await sess.send_custom_message("typed", typed)
+    await sess.send_custom_message("read_only", read_only)
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"custom": {"typed": {"id": "a", "n": 1}}},
+        {"custom": {"read_only": {"n": 2}}},
+    ]
 
 
 class RecordingConnection(MockConnection):
