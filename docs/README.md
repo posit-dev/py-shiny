@@ -5,11 +5,11 @@ This directory contains files to generate Shiny for Python API documentation, us
 
 ## Building the docs
 
-To build the docs, first install the Python dependencies and Quarto extensions:
+To build the docs, first [download and install Quarto](https://quarto.org/docs/get-started/), and then install the Python dependencies and Quarto extensions:
 
 ```bash
 # Install build dependencies
-make py-deps
+make deps
 ```
 
 After those dependencies are installed, build the .qmd files for Shiny, using quartodoc. This will go in the `api/` directory:
@@ -18,14 +18,18 @@ After those dependencies are installed, build the .qmd files for Shiny, using qu
 make quartodoc
 ```
 
-Then build the web site using Quarto:
+Then you can build the docs, and serve them locally, and watch for changes to the .qmd files:
+
+```bash
+make serve
+```
+
+Alternatively, build the site just once:
 
 ```bash
 make site
 ```
 
-Alternatively, running `make serve` will build the docs, and serve them locally, and watch for changes to the .qmd files:
+## Building on macOS
 
-```bash
-make serve
-```
+The macOS disk treats upper and lower case as the same letter. `make quartodoc` writes both `api/core/reactive.Calc.qmd` and `api/core/reactive.calc.qmd`, so on macOS the second file overwrites the first. The same happens for `Effect`/`effect` and `Value`/`value`. As a result, the local site is missing three pages, the `reactive.calc` page shows the docs for `reactive.Calc`, and links to the missing pages are broken. Linux, the CI build, and the published site are not affected.

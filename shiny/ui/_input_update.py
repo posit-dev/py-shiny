@@ -16,41 +16,50 @@ __all__ = (
     "update_text",
     "update_text_area",
     "update_navs",
+    "update_navset",
 )
 
 import json
 import re
 from datetime import date
-from typing import Literal, Mapping, Optional
+from typing import TYPE_CHECKING, Literal, Mapping, Optional, cast, overload
 
-from htmltools import TagChild
+from htmltools import TagChild, TagList, tags
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .._docstring import add_example, doc_format
-from .._namespaces import resolve_id
+from .._deprecated import warn_deprecated
+from .._docstring import add_example, doc_format, no_example
 from .._typing_extensions import NotRequired, TypedDict
 from .._utils import drop_none
-from ..session import Session, require_active_session
+from ..input_handler import input_handlers
+from ..module import ResolvedId, resolve_id
+from ..session import require_active_session, session_context
+from ..types import ActionButtonValue
 from ._input_check_radio import ChoicesArg, _generate_options
 from ._input_date import _as_date_attr
 from ._input_select import SelectChoicesArg, _normalize_choices, _render_choices
 from ._input_slider import SliderStepArg, SliderValueArg, _as_numeric, _slider_type
+from ._utils import JSEval, _session_on_flush_send_msg, extract_js_keys
+
+if TYPE_CHECKING:
+    from ..session import Session
+
 
 _note = """
     The input updater functions send a message to the client, telling it to change the
     settings of an input object. The messages are collected and sent after all the
-    observers (including outputs) have finished running.
+    reactive effects (including outputs) have finished running.
 
     The syntax of these functions is similar to the functions that created the inputs in
     the first place. For example, :func:`~shiny.ui.input_numeric` and
-    :func:`~update_numeric` take a similar set of arguments.
+    :func:`~shiny.ui.update_numeric` take a similar set of arguments.
 
     Any arguments with ``None`` values will be ignored; they will not result in any
     changes to the input object on the client.
 
-    For :func:`~update_radio_buttons`, :func:`~update_checkbox_group`, and
-    :func:`~update_select`, the set of choices can be cleared by using ``choices=[]``.
+    For :func:`~shiny.ui.update_radio_buttons`, :func:`~shiny.ui.update_checkbox_group`, and
+    :func:`~shiny.ui.update_select`, the set of choices can be cleared by using ``choices=[]``.
     Similarly, for these inputs, the selected item can be cleared by using
     `selected=[]`.
 """
@@ -64,8 +73,9 @@ _note = """
 def update_action_button(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     icon: TagChild = None,
+    disabled: Optional[bool] = None,
     session: Optional[Session] = None,
 ) -> None:
     """
@@ -79,28 +89,136 @@ def update_action_button(
         An input label.
     icon
         An icon to appear inline with the button/link.
+    disabled
+        If `True`, disable the button making it unclickable; if `False`, the button will
+        become enabled and clickable. This has no effect on a
+        :func:`~shiny.ui.download_button`, which is an output rather than an input; see
+        that function's docs for how to conditionally offer a download.
     session
         A :class:`~shiny.Session` instance. If not provided, it is inferred via
-       :func:`~shiny.session.get_current_session`.
+        :func:`~shiny.session.get_current_session`.
 
     Note
     ----
     {note}
 
     See Also
-    -------
-    :func:`~shiny.input_action_button`
+    --------
+    * :func:`~shiny.input_action_button`
     """
 
     session = require_active_session(session)
-    # TODO: supporting a TagChild for label would require changes to shiny.js
-    # https://github.com/rstudio/shiny/issues/1140
-    msg = {"label": label, "icon": session._process_ui(icon)["html"] if icon else None}
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "icon": session._process_ui(icon) if icon is not None else None,
+        "disabled": disabled,
+    }
     session.send_input_message(id, drop_none(msg))
 
 
-update_action_link = update_action_button
-update_action_link.__doc__ = update_action_button.__doc__
+@add_example(example_name="update_action_button")
+@doc_format(note=_note)
+def update_action_link(
+    id: str,
+    *,
+    label: Optional[TagChild] = None,
+    icon: TagChild = None,
+    session: Optional[Session] = None,
+) -> None:
+    """
+    Change the label and/or icon of an action link on the client.
+
+    Parameters
+    ----------
+    id
+        An input id.
+    label
+        An input label.
+    icon
+        An icon to appear inline with the button/link.
+    session
+        A :class:`~shiny.Session` instance. If not provided, it is inferred via
+        :func:`~shiny.session.get_current_session`.
+
+    Note
+    ----
+    {note}
+
+    See Also
+    --------
+    * :func:`~shiny.input_action_link`
+    """
+
+    session = require_active_session(session)
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "icon": session._process_ui(icon) if icon is not None else None,
+    }
+    session.send_input_message(id, drop_none(msg))
+
+
+# -----------------------------------------------------------------------------
+# input_task_button.py
+# -----------------------------------------------------------------------------
+@no_example()
+def update_task_button(
+    id: str,
+    *,
+    state: Optional[str] = None,
+    session: Optional[Session] = None,
+) -> None:
+    """
+    Change the state of a task button on the client.
+
+    When a task button is clicked, it automatically changes to the "busy" state. This
+    function can be used to change the state back to "ready" when the task is complete.
+
+    You can also use this function to change the state to "busy" manually, which will
+    prevent the button from automatically resetting to "ready" after a click.
+
+    Parameters
+    ----------
+    id
+        An input id.
+    state
+        The new state of the button. One of "ready", "busy", or a custom state name
+        added via :func:`~shiny.ui.input_task_button`.
+    session
+        A :class:`~shiny.Session` instance. If not provided, it is inferred via
+        :func:`~shiny.session.get_current_session`.
+    """
+
+    session = require_active_session(session)
+
+    if state is not None:
+        resolved_id = session.ns(id)
+        if state != "ready":
+            manual_task_reset_buttons.add(resolved_id)
+        else:
+            manual_task_reset_buttons.discard(resolved_id)
+
+    msg = {"state": state}
+    session.send_input_message(id, drop_none(msg))
+
+
+manual_task_reset_buttons: set[ResolvedId] = set()
+
+
+@input_handlers.add("bslib.taskbutton")
+def _(
+    value: dict[str, object], name: ResolvedId, session: Session
+) -> ActionButtonValue:
+    if value["autoReset"]:
+
+        @session.on_flush
+        def callback() -> None:
+            # This is input_task_button's auto-reset feature: unless the button has
+            # opted out using set_task_button_manual_reset(), we should reset after a
+            # flush cycle where a bslib.taskbutton value is seen.
+            if name not in manual_task_reset_buttons:
+                update_task_button(name, state="ready", session=session)
+
+    return ActionButtonValue(cast(int, value["value"]))
 
 
 # -----------------------------------------------------------------------------
@@ -111,7 +229,7 @@ update_action_link.__doc__ = update_action_button.__doc__
 def update_checkbox(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[bool] = None,
     session: Optional[Session] = None,
 ) -> None:
@@ -135,20 +253,24 @@ def update_checkbox(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_checkbox
+    --------
+    * :func:`~shiny.ui.input_checkbox`
     """
 
     session = require_active_session(session)
-    msg = {"label": label, "value": value}
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "value": value,
+    }
     session.send_input_message(id, drop_none(msg))
 
 
+@no_example()
 @doc_format(note=_note)
 def update_switch(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[bool] = None,
     session: Optional[Session] = None,
 ) -> None:
@@ -172,12 +294,15 @@ def update_switch(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_switch
+    --------
+    * :func:`~shiny.ui.input_switch`
     """
 
     session = require_active_session(session)
-    msg = {"label": label, "value": value}
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "value": value,
+    }
     session.send_input_message(id, drop_none(msg))
 
 
@@ -186,7 +311,7 @@ def update_switch(
 def update_checkbox_group(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     choices: Optional[ChoicesArg] = None,
     selected: Optional[str | list[str] | tuple[str, ...]] = None,
     inline: bool = False,
@@ -218,8 +343,8 @@ def update_checkbox_group(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_checkbox_group
+    --------
+    * :func:`~shiny.ui.input_checkbox_group`
     """
 
     _update_choice_input(
@@ -238,7 +363,7 @@ def update_checkbox_group(
 def update_radio_buttons(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     choices: Optional[ChoicesArg] = None,
     selected: Optional[str] = None,
     inline: bool = False,
@@ -270,8 +395,8 @@ def update_radio_buttons(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_radio_buttons
+    --------
+    * :func:`~shiny.ui.input_radio_buttons`
     """
 
     _update_choice_input(
@@ -289,7 +414,7 @@ def _update_choice_input(
     id: str,
     *,
     type: Literal["checkbox", "radio"],
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     choices: Optional[ChoicesArg] = None,
     selected: Optional[str | list[str] | tuple[str, ...]] = None,
     inline: bool = False,
@@ -298,15 +423,23 @@ def _update_choice_input(
     session = require_active_session(session)
     options = None
     if choices is not None:
+        # https://github.com/posit-dev/py-shiny/issues/708#issuecomment-1696352934
+        with session_context(session):
+            resolved_id = resolve_id(id)
+
         opts = _generate_options(
-            id=resolve_id(id),
+            id=resolved_id,
             type=type,
             choices=choices,
             selected=selected,
             inline=inline,
         )
         options = session._process_ui(opts)["html"]
-    msg = {"label": label, "options": options, "value": selected}
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "options": options,
+        "value": selected,
+    }
     session.send_input_message(id, drop_none(msg))
 
 
@@ -318,7 +451,7 @@ def _update_choice_input(
 def update_date(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[date | str] = None,
     min: Optional[date | str] = None,
     max: Optional[date | str] = None,
@@ -334,12 +467,11 @@ def update_date(
     label
         An input label.
     value
-        The starting date. Either a `date()` object, or a string in yyyy-mm-dd format.
-        If ``None`` (the default), will use the current date in the client's time zone.
+        The starting date. Either a `date()` object, or a string in yyyy-mm-dd format. If an empty string is provided, the value will be cleared.
     min
-        The minimum allowed value.
+        The minimum allowed value. Either a `date()` object, or a string in yyyy-mm-dd format. An empty string will clear the minimum constraint.
     max
-        The maximum allowed value.
+        The maximum allowed value. Either a `date()` object, or a string in yyyy-mm-dd format. An empty string will clear the maximum constraint.
     session
         A :class:`~shiny.Session` instance. If not provided, it is inferred via
         :func:`~shiny.session.get_current_session`.
@@ -349,18 +481,32 @@ def update_date(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_date
+    --------
+    * :func:`~shiny.ui.input_date`
     """
 
     session = require_active_session(session)
+
     msg = {
-        "label": label,
+        "label": session._process_ui(label) if label is not None else None,
         "value": _as_date_attr(value),
         "min": _as_date_attr(min),
         "max": _as_date_attr(max),
     }
-    session.send_input_message(id, drop_none(msg))
+
+    msg = drop_none(msg)
+
+    # Handle the special case of "", which means the value should be cleared
+    # (i.e., go from a specified date to no specified date).
+    # This is equivalent to the NA case in R
+    if value == "":
+        msg["value"] = None
+    if min == "":
+        msg["min"] = None
+    if max == "":
+        msg["max"] = None
+
+    session.send_input_message(id, msg)
 
 
 @add_example()
@@ -368,7 +514,7 @@ def update_date(
 def update_date_range(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     start: Optional[date | str] = None,
     end: Optional[date | str] = None,
     min: Optional[date | str] = None,
@@ -385,17 +531,15 @@ def update_date_range(
     label
         An input label.
     start
-        The initial start date. Either a :class:`~datetime.date` object, or a string in
-        yyyy-mm-dd format. If ``None`` (the default), will use the current date in the
-        client's time zone.
+        The starting date. Either a `date()` object, or a string in yyyy-mm-dd format.
+        If an empty string is provided, the value will be cleared.
     end
-        The initial end date. Either a :class:`~datetime.date` object, or a string in
-        yyyy-mm-dd format. If ``None`` (the default), will use the current date in the
-        client's time zone.
+        The ending date. Either a `date()` object, or a string in yyyy-mm-dd format.
+        If an empty string is provided, the value will be cleared.
     min
-        The minimum allowed value.
+        The minimum allowed value. If an empty string is passed there will be no minimum date.
     max
-        The maximum allowed value.
+        The maximum allowed value. If an empty string is passed there will be no maximum date.
     session
         A :class:`~shiny.Session` instance. If not provided, it is inferred via
         :func:`~shiny.session.get_current_session`.
@@ -405,19 +549,46 @@ def update_date_range(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_date_range
+    --------
+    * :func:`~shiny.ui.input_date_range`
     """
 
     session = require_active_session(session)
-    value = {"start": _as_date_attr(start), "end": _as_date_attr(end)}
+
     msg = {
-        "label": label,
-        "value": drop_none(value),
+        "label": session._process_ui(label) if label is not None else None,
         "min": _as_date_attr(min),
         "max": _as_date_attr(max),
     }
-    session.send_input_message(id, drop_none(msg))
+
+    msg = drop_none(msg)
+
+    # Handle the special case of "", which means the value should be cleared
+    # (i.e., go from a specified date to no specified date).
+    # This is equivalent to the NA case in R
+    if min == "":
+        msg["min"] = None
+    if max == "":
+        msg["max"] = None
+
+    value = {
+        "start": _as_date_attr(start),
+        "end": _as_date_attr(end),
+    }
+
+    value = drop_none(value)
+
+    # Handle the special case of "", which means the value should be cleared
+    # (i.e., go from a specified date to no specified date)
+    # This is equivalent to the NA case in R
+    if start == "":
+        value["start"] = None
+    if end == "":
+        value["end"] = None
+
+    msg["value"] = value
+
+    session.send_input_message(id, msg)
 
 
 # -----------------------------------------------------------------------------
@@ -428,7 +599,7 @@ def update_date_range(
 def update_numeric(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[float] = None,
     min: Optional[float] = None,
     max: Optional[float] = None,
@@ -453,20 +624,20 @@ def update_numeric(
     step
         Interval to use when stepping between min and max.
     session
-        The :class:`~shiny.Session` object passed to the server function of a :func:`~shiny.App`.
+        The :class:`~shiny.Session` object passed to the server function of a :class:`~shiny.App`.
 
     Note
     ----
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_numeric
+    --------
+    * :func:`~shiny.ui.input_numeric`
     """
 
     session = require_active_session(session)
     msg = {
-        "label": label,
+        "label": session._process_ui(label) if label is not None else None,
         "value": value,
         "min": min,
         "max": max,
@@ -483,7 +654,7 @@ def update_numeric(
 def update_select(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     choices: Optional[SelectChoicesArg] = None,
     selected: Optional[str | list[str]] = None,
     session: Optional[Session] = None,
@@ -499,8 +670,7 @@ def update_select(
         An input label.
     choices
         Either a list of choices or a dictionary mapping choice values to labels. Note
-        that if a dictionary is provided, the keys are used as the (input) values so
-        that the dictionary values can hold HTML labels. A dictionary of dictionaries is
+        that if a dictionary is provided, the keys are used as the (input) values. A dictionary of dictionaries is
         also supported, and in that case, the top-level keys are treated as
         ``<optgroup>`` labels.
     selected
@@ -514,9 +684,9 @@ def update_select(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_select
-    ~shiny.ui.update_selectize
+    --------
+    * :func:`~shiny.ui.input_select`
+    * :func:`~shiny.ui.update_selectize`
     """
 
     session = require_active_session(session)
@@ -529,16 +699,40 @@ def update_select(
         options = None
     else:
         option_tags = _render_choices(_normalize_choices(choices), selected)
-        # Typing problem due to a bug in pylance:
-        # https://github.com/microsoft/pylance-release/issues/2377
-        options = session._process_ui(option_tags)["html"]  # type: ignore
+        options = session._process_ui(option_tags)["html"]
 
     msg = {
-        "label": label,
+        "label": session._process_ui(label) if label is not None else None,
         "options": options,
         "value": selected_values,
     }
     session.send_input_message(id, drop_none(msg))
+
+
+def _restored_selectize_value(
+    session: Session, id: str, choice_values: set[str]
+) -> str | list[str] | None:
+    """
+    Return the bookmarked value of input `id` if the session is restoring it, else
+    `None`. Only values found in `choice_values` are kept, so a bookmarked choice
+    that no longer exists doesn't leave the input empty. Values that aren't a string
+    or a list of strings (e.g. from a hand-edited bookmark URL) are ignored.
+
+    The value is only used during the session's first reactive flush. A later first
+    call must not replace what the user has picked since the restore.
+    """
+    ctx = session.bookmark._restore_context
+    if ctx is None or ctx._flushed:
+        return None
+    value: object = ctx.input.get(session.ns(id))
+    if isinstance(value, str):
+        return value if value in choice_values else None
+    if isinstance(value, list) and all(
+        isinstance(x, str) for x in cast(list[object], value)
+    ):
+        kept = [x for x in cast(list[str], value) if x in choice_values]
+        return kept if kept else None
+    return None
 
 
 class FlatSelectChoice(TypedDict):
@@ -552,11 +746,10 @@ class FlatSelectChoice(TypedDict):
 def update_selectize(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     choices: Optional[SelectChoicesArg] = None,
     selected: Optional[str | list[str]] = None,
-    # TODO: we need the equivalent of base::I()/htmlwidgets::JS() for marking strings as strings to be evaluated
-    # options: Optional[Dict[str, str]] = None,
+    options: Optional[dict[str, str | float | JSEval]] = None,
     server: bool = False,
     session: Optional[Session] = None,
 ) -> None:
@@ -571,12 +764,16 @@ def update_selectize(
         An input label.
     choices
         Either a list of choices or a dictionary mapping choice values to labels. Note
-        that if a dictionary is provided, the keys are used as the (input) values so
-        that the dictionary values can hold HTML labels. A dictionary of dictionaries is
+        that if a dictionary is provided, the keys are used as the (input) values. A dictionary of dictionaries is
         also supported, and in that case, the top-level keys are treated as
         ``<optgroup>`` labels.
     selected
-        The values that should be initially selected, if any.
+        The values that should be initially selected, if any. When `server=True` and
+        the session is restoring a bookmark, `None` means the bookmarked value is
+        selected if it is one of the `choices`. This only applies during the
+        session's first reactive flush.
+    options
+        Options to send to update, see `input_selectize` for details.
     server
         Whether to store choices on the server side, and load the select options
         dynamically on searching, instead of writing all choices into the page at once
@@ -590,11 +787,20 @@ def update_selectize(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_selectize
+    --------
+    * :func:`~shiny.ui.input_selectize`
     """
 
     session = require_active_session(session)
+
+    if options is not None:
+        cfg = tags.script(
+            json.dumps(options),
+            type="application/json",
+            data_for=resolve_id(id),
+            data_eval=json.dumps(extract_js_keys(options)),
+        )
+        session.send_input_message(id, {"config": cfg.get_html_string()})
 
     if not server:
         return update_select(
@@ -607,18 +813,21 @@ def update_selectize(
     if choices is not None:
         for k, v in _normalize_choices(choices).items():
             if not isinstance(v, Mapping):
-                flat_choices.append(
-                    FlatSelectChoice(value=k, label=session._process_ui(v)["html"])
-                )
+                flat_choices.append(FlatSelectChoice(value=k, label=v))
             else:  # The optgroup case
                 flat_choices.extend(
                     [
-                        FlatSelectChoice(
-                            optgroup=k, value=k2, label=session._process_ui(v2)["html"]
-                        )
+                        FlatSelectChoice(optgroup=k, value=k2, label=v2)
                         for (k2, v2) in v.items()
                     ]
                 )
+
+    if selected is None:
+        # The page can't mark a bookmarked value as selected before the server sends
+        # the choices, so fall back to the restored value.
+        selected = _restored_selectize_value(
+            session, id, choice_values={x["value"] for x in flat_choices}
+        )
 
     selected_values = selected
     if isinstance(selected, str):
@@ -626,7 +835,7 @@ def update_selectize(
 
     # Find any selected choices now so we have them ready to send to the client
     if selected_values is None:
-        selected_choices = []
+        selected_choices: list[FlatSelectChoice] = []
     else:
         selected_choices = [x for x in flat_choices if x["value"] in selected_values]
 
@@ -653,15 +862,22 @@ def update_selectize(
         conjunction = any if qparams.get("conju", "and") == "or" else all
 
         # i.e. searchFields (defaults to ['label'])
-        search_fields: list[str] = json.loads(qparams.get("field", "['label']"))
-        if len(search_fields) == 0:
+        search_fields_raw: object = json.loads(qparams.get("field", '["label"]'))
+        if not isinstance(search_fields_raw, list):
+            raise ValueError("The selectize.js searchFields option must be a list")
+        search_fields_json = cast(list[object], search_fields_raw)
+        if len(search_fields_json) == 0:
             raise ValueError("The selectize.js searchFields option must be non-empty")
 
         # For some odd (probably wrong) reason, shiny.js is wrapping searchFields in an additional array
         # https://github.com/rstudio/shiny/blob/78d77ce/srcts/src/bindings/input/selectInput.ts#L139
         # https://github.com/rstudio/shiny/blob/78d77c/R/update-input.R#L801
-        if isinstance(search_fields[0], list):
-            search_fields = search_fields[0]
+        if isinstance(search_fields_json[0], list):
+            search_fields_json = cast(list[object], search_fields_json[0])
+
+        if not all(isinstance(field, str) for field in search_fields_json):
+            raise ValueError("The selectize.js searchFields options must be strings")
+        search_fields = cast(list[str], search_fields_json)
 
         if set(search_fields).difference(set(["label", "value", "optgroup"])):
             raise ValueError(
@@ -687,7 +903,7 @@ def update_selectize(
 
             match = False
             for f in search_fields:
-                val: Optional[str] = choice.get(f, None)
+                val = cast(Optional[str], choice.get(f, None))
                 # optgroup could be requested, but not necessarily present/relevant
                 if val is None:
                     continue
@@ -719,7 +935,7 @@ def update_selectize(
 def update_slider(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[SliderValueArg | tuple[SliderValueArg, SliderValueArg]] = None,
     min: Optional[SliderValueArg] = None,
     max: Optional[SliderValueArg] = None,
@@ -768,15 +984,15 @@ def update_slider(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_slider
+    --------
+    * :func:`~shiny.ui.input_slider`
     """
 
     session = require_active_session(session)
 
     # Get any non-None value to see if the `data-type` may need to change
-    val = value[0] if isinstance(value, tuple) else value
-    present_val = next((x for x in [val, min, max]), None)
+    val = value[0] if isinstance(value, (tuple, list)) else value
+    present_val = next((x for x in [val, min, max] if x is not None), None)
 
     data_type = None if present_val is None else _slider_type(present_val)
     if time_format is None and data_type and data_type[0:4] == "date":
@@ -785,10 +1001,16 @@ def update_slider(
     min_num = None if min is None else _as_numeric(min)
     max_num = None if max is None else _as_numeric(max)
     step_num = None if step is None else _as_numeric(step)
+    if isinstance(value, (tuple, list)):
+        value_num = [_as_numeric(x) for x in value]
+    elif value is not None:
+        value_num = _as_numeric(value)
+    else:
+        value_num = None
 
     msg = {
-        "label": label,
-        "value": value,
+        "label": session._process_ui(label) if label is not None else None,
+        "value": value_num,
         "min": min_num,
         "max": max_num,
         "step": step_num,
@@ -807,7 +1029,7 @@ def update_slider(
 def update_text(
     id: str,
     *,
-    label: Optional[str] = None,
+    label: Optional[TagChild] = None,
     value: Optional[str] = None,
     placeholder: Optional[str] = None,
     session: Optional[Session] = None,
@@ -834,12 +1056,16 @@ def update_text(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.input_text
+    --------
+    * :func:`~shiny.ui.input_text`
     """
 
     session = require_active_session(session)
-    msg = {"label": label, "value": value, "placeholder": placeholder}
+    msg = {
+        "label": session._process_ui(label) if label is not None else None,
+        "value": value,
+        "placeholder": placeholder,
+    }
     session.send_input_message(id, drop_none(msg))
 
 
@@ -853,7 +1079,7 @@ update_text_area.__doc__ = update_text.__doc__
 
 
 # TODO: we should probably provide a nav_select() alias for this as well
-@add_example()
+@no_example()
 @doc_format(note=_note)
 def update_navs(
     id: str, selected: Optional[str] = None, session: Optional[Session] = None
@@ -876,12 +1102,176 @@ def update_navs(
     {note}
 
     See Also
-    -------
-    ~shiny.ui.navset_tab
-    ~shiny.ui.navset_pill
-    ~shiny.ui.page_navbar
+    --------
+    * :func:`~shiny.ui.update_navset`
+    * :func:`~shiny.ui.navset_tab`
+    * :func:`~shiny.ui.navset_pill`
+    * :func:`~shiny.ui.page_navbar`
+    """
+    warn_deprecated(
+        "`shiny.ui.update_navs()` has been superseded by `shiny.ui.update_navset()` and will be removed in the near future."
+    )
+
+    update_navset(
+        id=id,
+        selected=selected,
+        session=session,
+    )
+
+
+@add_example()
+@doc_format(note=_note)
+def update_navset(
+    id: str, selected: Optional[str] = None, session: Optional[Session] = None
+) -> None:
+    """
+    Change the value of a navs container on the client.
+
+    Parameters
+    ----------
+    id
+        An input id.
+    selected
+        The values that should be initially selected, if any.
+    session
+        A :class:`~shiny.Session` instance. If not provided, it is inferred via
+        :func:`~shiny.session.get_current_session`.
+
+    Note
+    ----
+    {note}
+
+    See Also
+    --------
+    * :func:`~shiny.ui.navset_tab`
+    * :func:`~shiny.ui.navset_pill`
+    * :func:`~shiny.ui.page_navbar`
     """
 
     session = require_active_session(session)
     msg = {"value": selected}
     session.send_input_message(id, drop_none(msg))
+
+
+# -----------------------------------------------------------------------------
+# tooltips.py
+# -----------------------------------------------------------------------------
+@add_example()
+def update_tooltip(
+    id: str,
+    *args: TagChild,
+    show: Optional[bool] = None,
+    session: Optional[Session] = None,
+) -> None:
+    """
+    Update tooltip contents.
+
+    Parameters
+    ----------
+    id
+        A character string that matches an existing tooltip id.
+    *args
+        Contents to the tooltip's body.
+    show
+        Opens (`True`) or closes (`False`) the tooltip.
+    session
+        A Shiny session object (the default should almost always be used).
+    """
+
+    _session_on_flush_send_msg(
+        id,
+        session,
+        drop_none(
+            {
+                "method": "update",
+                "title": (
+                    require_active_session(session)._process_ui(TagList(*args))
+                    if len(args) > 0
+                    else None
+                ),
+            }
+        ),
+    )
+    if show is not None:
+        _session_on_flush_send_msg(
+            id,
+            session,
+            {
+                "method": "toggle",
+                "value": _normalize_show_value(show),
+            },
+        )
+
+
+# -----------------------------------------------------------------------------
+# popover.py
+# -----------------------------------------------------------------------------
+
+
+@add_example()
+def update_popover(
+    id: str,
+    *args: TagChild,
+    title: Optional[TagChild] = None,
+    show: Optional[bool] = None,
+    session: Optional[Session] = None,
+) -> None:
+    """
+    Update the contents or title of a popover.
+
+    Parameters
+    ----------
+    id
+        The id of the popover DOM element to update.
+    *args
+        The new contents of the popover.
+    title
+        The new title of the popover.
+    show
+        Opens (`True`) or closes (`False`) the popover.
+    session
+        A Shiny session object (the default should almost always be used).
+
+    See Also
+    --------
+    * :func:`~shiny.ui.popover`
+    """
+    session = require_active_session(session)
+
+    if title is not None or len(args) > 0:
+        _session_on_flush_send_msg(
+            id,
+            session,
+            drop_none(
+                {
+                    "method": "update",
+                    "content": (
+                        session._process_ui(TagList(*args)) if len(args) > 0 else None
+                    ),
+                    "header": session._process_ui(title) if title is not None else None,
+                },
+            ),
+        )
+    if show is not None:
+        _session_on_flush_send_msg(
+            id,
+            session,
+            {
+                "method": "toggle",
+                "value": _normalize_show_value(show),
+            },
+        )
+
+
+@overload
+def _normalize_show_value(show: None) -> Literal["toggle"]: ...
+
+
+@overload
+def _normalize_show_value(show: bool) -> Literal["show", "hide"]: ...
+
+
+def _normalize_show_value(show: bool | None) -> Literal["toggle", "show", "hide"]:
+    if show is None:
+        return "toggle"
+    return "show" if show else "hide"

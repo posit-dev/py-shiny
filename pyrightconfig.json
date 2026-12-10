@@ -6,11 +6,21 @@
     "dist",
     "typings",
     "sandbox",
-    "docs"
+    "_dev",
+    ".context",
+    "docs",
+    "tests/playwright/deploys/*/app.py",
+    "shiny/templates",
+    "tests/playwright/ai_generated_apps/*/*/app*.py",
+    "tests/inspect-ai/apps/*/app*.py",
+    "shiny/pytest/_generate/_main.py",
+    "tests/inspect-ai/scripts/evaluation.py"
   ],
   "typeCheckingMode": "strict",
+  "pythonPlatform": "All",
   "reportImportCycles": "none",
   "reportUnusedFunction": "none",
   "reportPrivateUsage": "none",
   "reportUnnecessaryIsInstance": "none",
+  "executionEnvironments": [{ "root": "examples/" }]
 }

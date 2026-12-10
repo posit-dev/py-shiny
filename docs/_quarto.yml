@@ -5,11 +5,12 @@ project:
 format:
   html:
     toc: true
+    css: shiny-docs.css
 
 website:
   title: "Shiny for Python (dev version)"
   description: "A Python package for writing interactive web applications."
-  repo-url: https://github.com/rstudio/py-shiny
+  repo-url: https://github.com/posit-dev/py-shiny
   repo-actions: [issue]
   page-navigation: true
   navbar:
@@ -17,11 +18,15 @@ website:
     pinned: true
     search: true
     left:
-      - text: "API"
-        file: api/index.qmd
+      - text: "Express API"
+        file: api/express/index.qmd
+      - text: "Core API"
+        file: api/core/index.qmd
+      - text: "Testing API"
+        file: api/testing/index.qmd
     right:
       - icon: github
-        href: https://github.com/rstudio/py-shiny
+        href: https://github.com/posit-dev/py-shiny
         aria-label: Shiny for Python on GitHub
 
 metadata-files:
@@ -33,5 +38,12 @@ filters:
 
 interlinks:
   sources:
+    PIL:
+      url: https://pillow.readthedocs.io/en/stable/
+    matplotlib:
+      url: https://matplotlib.org/stable/
     python:
       url: https://docs.python.org/3/
+    brand-yml:
+      url: https://posit-dev.github.io/brand-yml/
+      inv: objects.txt

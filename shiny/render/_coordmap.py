@@ -1,7 +1,4 @@
 # pyright: reportUnknownMemberType=false
-
-# Needed for types imported only during TYPE_CHECKING with Python 3.7 - 3.9
-# See https://www.python.org/dev/peps/pep-0655/#usage-in-python-3-11
 from __future__ import annotations
 
 import re
@@ -36,7 +33,9 @@ def get_coordmap(fig: Figure) -> Coordmap | None:
 
     all_axes = cast(
         "list[Axes]",  # pyright: ignore
-        fig.get_axes(),
+        # The generated matplotlib stubs declare `get_axes = ...`, which pyrefly
+        # does not consider callable.
+        fig.get_axes(),  # pyrefly: ignore[not-callable]
     )
 
     panels: list[CoordmapPanel] = []
@@ -55,7 +54,7 @@ def get_coordmap(fig: Figure) -> Coordmap | None:
 def get_coordmap_panel(axes: Axes, panel_num: int, height: float) -> CoordmapPanel:
     spspec = cast(
         "SubplotSpec",
-        axes.get_subplotspec(),  # pyright: ignore[reportGeneralTypeIssues]
+        axes.get_subplotspec(),  # pyright: ignore[reportAttributeAccessIssue]
     )
 
     domain_xlim = axes.get_xlim()
@@ -135,7 +134,7 @@ def get_coordmap_plotnine(p: PlotnineFigure, fig: Figure) -> Coordmap | None:
         return None
 
     p = deepcopy(p)
-    p._build()  # pyright: ignore[reportGeneralTypeIssues]
+    p._build()  # pyright: ignore[reportAttributeAccessIssue]
 
     # Plotnine/ggplot figures can contain some information that is not in the matplotlib
     # Figure object that is generated.
@@ -222,16 +221,15 @@ def _get_mappings(p: PlotnineFigure) -> CoordmapPanelMapping:
         mapping["y"] = p.mapping["y"]
 
     if type(p.layout.coord).__name__ == "coord_flip":
-        (mapping["x"], mapping["y"]) = (mapping["y"], mapping["x"])
+        mapping["x"], mapping["y"] = (mapping["y"], mapping["x"])
 
     # The names (not values) of panel vars are the same across all panels.
     if type(p.layout.facet).__name__ == "facet_grid":
-        n = 1
-        if len(p.layout.facet.cols) > 0:
-            mapping[f"panelvar{n}"] = p.layout.facet.cols[0]
-            n += 1
-        if len(p.layout.facet.rows) > 0:
-            mapping[f"panelvar{n}"] = p.layout.facet.rows[0]
+        panelvars = [*p.layout.facet.cols[:1], *p.layout.facet.rows[:1]]
+        if len(panelvars) > 0:
+            mapping["panelvar1"] = panelvars[0]
+        if len(panelvars) > 1:
+            mapping["panelvar2"] = panelvars[1]
 
     elif type(p.layout.facet).__name__ == "facet_wrap":
         mapping["panelvar1"] = p.layout.facet.vars[0]

@@ -5,12 +5,12 @@ import os
 from operator import eq
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional, TypeVar, cast
 
-from .. import _utils, reactive
+from .. import _utils, otel, reactive
 from .._docstring import add_example
 from ..types import MISSING, MISSING_TYPE
 
 if TYPE_CHECKING:
-    from ..session import Session
+    from .. import Session
 
 __all__ = ("poll", "file_reader")
 
@@ -29,9 +29,11 @@ def poll(
     """
     Create a reactive polling object.
 
-    Polling is a technique that approximates "real-time" or streaming updates, using a
-    data source that does not actually have push notifications but does have a quick way
-    to repeatedly check for changes on demand.
+    Polling is a technique that approximates "real-time" or streaming updates, as if a
+    data source were pushing notifications each time it is updated. The data source does
+    not actually push notifications; a polling object repeatedly checks for changes in an
+    efficient way at specified intervals. If a change is detected, the polling object runs
+    a function to re-read the data source.
 
     A reactive polling object is constructed using two functions: a polling function,
     which is a fast-running, inexpensive function that is used to determine whether some
@@ -48,7 +50,7 @@ def poll(
     object at the top level of app.py (outside of the server function).
 
     Both `poll_func` and the decorated (data reading) function can read reactive values
-    and ~shiny.reactive.Calc objects. Any invalidations triggered by reactive
+    and :func:`~shiny.reactive.calc` objects. Any invalidations triggered by reactive
     dependencies will apply to the reactive polling object immediately (not waiting for
     the `interval_secs` delay to expire).
 
@@ -57,7 +59,7 @@ def poll(
     poll_func
         A function to be called frequently to determine whether a data source has
         changed. The return value should be something that can be compared inexpensively
-        using `==`. Both regular functions and coroutine functions are allowed.
+        using `==`. Both regular functions and co-routine functions are allowed.
 
         Note that the `poll_func` should NOT return a bool that indicates whether the
         data source has changed. Rather, each `poll_func` return value will be checked
@@ -71,12 +73,12 @@ def poll(
         The function that will be used to compare each `poll_func` return value with its
         immediate predecessor.
     priority
-        Reactive polling is implemented using an ~shiny.reactive.Effect to call
+        Reactive polling is implemented using an :func:`~shiny.reactive.effect` to call
         `poll_func` on a timer; use the `priority` argument to control the order of this
-        Effect's execution versus other Effects in your app. See ~shiny.reactive.Effect
-        for more details.
+        Effect's execution versus other Effects in your app. See
+        :func:`~shiny.reactive.effect` for more details.
     session
-        A :class:`~shiny.Session` instance. If not provided, it is inferred via
+        A :class:`~shiny.Session` instance. If not provided, a session is inferred via
         :func:`~shiny.session.get_current_session`. If there is no current session (i.e.
         `poll` is being created outside of the server function), the lifetime of this
         reactive poll object will not be tied to any specific session.
@@ -85,128 +87,140 @@ def poll(
     -------
     :
         A decorator that should be applied to a no-argument function that (expensively)
-    reads whatever data is desired. (This function may be a regular function or a
-    coroutine function.) The result of the decorator is a reactive ~shiny.reactive.Calc
-    that always returns up-to-date data, and invalidates callers when changes are
-    detected via polling.
+        reads whatever data is desired. (This function may be a regular function or a
+        co-routine function.) The result of the decorator is a reactive
+        :func:`~shiny.reactive.calc` that always returns up-to-date data, and
+        invalidates callers when changes are detected via polling.
 
     See Also
     --------
-    ~shiny.reactive.file_reader
+    * :func:`~shiny.reactive.file_reader`
     """
 
-    with reactive.isolate():
-        last_value: reactive.Value[Any] = reactive.Value(poll_func())
+    with otel.suppress():
+        # Starts unset: the effect below reads the first value (an async `poll_func`
+        # can't be awaited here). Until then, `last_value.get()` in the decorated
+        # function raises a silent exception, and its readers re-run once it is set.
+        last_value: reactive.Value[Any] = reactive.Value()
         last_error: reactive.Value[Optional[Exception]] = reactive.Value(None)
 
-    @reactive.Effect(priority=priority, session=session)
-    async def _():
-        try:
-            if _utils.is_async_callable(poll_func):
-                new = await poll_func()
-            else:
-                new = poll_func()
-
-            with reactive.isolate():
-                old = last_value.get()
-
+        @reactive.effect(priority=priority, session=session)
+        async def _():
             try:
-                is_equal = equals(old, new)
-            except Exception as e:
-                # For example, pandas DataFrame throws if you try to compare it to a
-                # non-comparable object
-                raise TypeError(
-                    "The reactive.poll polling function returned an object that "
-                    "couldn't be compared with a previously returned object. Try "
-                    "modifying your polling function to return a simpler type, like a "
-                    "str, float, list, or dict."
-                ) from e
-            if not isinstance(is_equal, bool):
-                # Comparison succeeded, but we don't understand the result
-                if equals is eq:
-                    # We used == but it didn't work
-                    raise TypeError(
-                        "The reactive.poll polling function returned an object "
-                        "that doesn't implement a simple == operator. Try "
-                        "modifying your polling function to return a simpler type, "
-                        "like a str, float, list, or dict."
-                    )
+                if _utils.is_async_callable(poll_func):
+                    new = await poll_func()
                 else:
-                    # The caller passed in a custom function
-                    raise TypeError(
-                        "The reactive.poll `equals` function returned a non-bool "
-                        "value"
-                    )
+                    new = poll_func()
 
-            # If we got here, the comparison succeeded. Need to make sure the error is
-            # cleared, but don't unnecessarily call last_error.set(); at the time of
-            # this writing, we haven't made a final decision on whether reactive.Value
-            # will ignore sets if the new value is identical to the existing one.
-            with reactive.isolate():
-                if last_error.get() is not None:
-                    last_error.set(None)
+                with reactive.isolate():
+                    has_old = last_value.is_set()
 
-            if not is_equal:
-                last_value.set(new)
-        except Exception as e:
-            # Either the polling function threw an error, or we failed to compare its
-            # result with a previous result. Either way, we failed; save the error so
-            # that it can be exposed to whoever's trying to use the poll object.
-            last_error.set(e)
-        finally:
-            reactive.invalidate_later(interval_secs)
+                if has_old:
+                    with reactive.isolate():
+                        old = last_value.get()
+                    try:
+                        is_equal = equals(old, new)
+                    except Exception as e:
+                        # For example, pandas DataFrame throws if you try to compare it
+                        # to a non-comparable object
+                        raise TypeError(
+                            "The reactive.poll polling function returned an object "
+                            "that couldn't be compared with a previously returned "
+                            "object. Try modifying your polling function to return a "
+                            "simpler type, like a str, float, list, or dict."
+                        ) from e
+                    if not isinstance(is_equal, bool):
+                        # Comparison succeeded, but we don't understand the result
+                        if equals is eq:
+                            # We used == but it didn't work
+                            raise TypeError(
+                                "The reactive.poll polling function returned an "
+                                "object that doesn't implement a simple == operator. "
+                                "Try modifying your polling function to return a "
+                                "simpler type, like a str, float, list, or dict."
+                            )
+                        else:
+                            # The caller passed in a custom function
+                            raise TypeError(
+                                "The reactive.poll `equals` function returned a "
+                                "non-bool value"
+                            )
+                else:
+                    # First poll: nothing to compare with
+                    is_equal = False
 
-    def wrapper(fn: Callable[[], T]) -> Callable[[], T]:
-        if _utils.is_async_callable(fn):
+                # If we got here, the comparison succeeded. Need to make sure the error is
+                # cleared, but don't unnecessarily call last_error.set(); at the time of
+                # this writing, we haven't made a final decision on whether reactive.Value
+                # will ignore sets if the new value is identical to the existing one.
+                with reactive.isolate():
+                    if last_error.get() is not None:
+                        last_error.set(None)
 
-            @reactive.Calc(session=session)
-            @functools.wraps(fn)
-            async def result_async() -> T:
-                # If an error occurred, raise it
-                err = last_error.get()
-                if err is not None:
-                    raise err
+                if not is_equal:
+                    last_value.set(new)
+            except Exception as e:
+                # Either the polling function threw an error, or we failed to compare its
+                # result with a previous result. Either way, we failed; save the error so
+                # that it can be exposed to whoever's trying to use the poll object.
+                last_error.set(e)
+            finally:
+                reactive.invalidate_later(interval_secs)
 
-                # Take dependency on polling result
-                last_value.get()
+        def wrapper(fn: Callable[[], T]) -> Callable[[], T]:
+            _utils.validate_no_params(fn, "reactive.poll")
 
-                # Note that we also depend on the main function
-                return await fn()
+            if _utils.is_async_callable(fn):
 
-            # In this code path, the cast is necessary because result_async() has an
-            # incorrect signature due to limitations in Python's type hints. In this
-            # path, T is already an Awaitable. The signature should really be `async def
-            # result_async() -> Awaited[T]`, but there's no Awaited type in Python. So
-            # instead we'll just cast() it.
-            return cast(Callable[[], T], result_async)
+                @reactive.calc(session=session)
+                @functools.wraps(fn)
+                async def result_async() -> T:
+                    # If an error occurred, raise it
+                    err = last_error.get()
+                    if err is not None:
+                        raise err
 
-        else:
+                    # Take dependency on polling result (raises a silent exception
+                    # until the first poll sets it)
+                    last_value.get()
 
-            @reactive.Calc(session=session)
-            @functools.wraps(fn)
-            def result_sync() -> T:
-                # If an error occurred, raise it
-                err = last_error.get()
-                if err is not None:
-                    raise err
+                    # Note that we also depend on the main function
+                    return await fn()
 
-                # Take dependency on polling result
-                last_value.get()
+                # In this code path, the cast is necessary because result_async() has an
+                # incorrect signature due to limitations in Python's type hints. In this
+                # path, T is already an Awaitable. The signature should really be `async def
+                # result_async() -> Awaited[T]`, but there's no Awaited type in Python. So
+                # instead we'll just cast() it.
+                return cast(Callable[[], T], result_async)
 
-                # Note that we also depend on the main function
-                return fn()
+            else:
 
-            return result_sync
+                @reactive.calc(session=session)
+                @functools.wraps(fn)
+                def result_sync() -> T:
+                    # If an error occurred, raise it
+                    err = last_error.get()
+                    if err is not None:
+                        raise err
 
-    return wrapper
+                    # Take dependency on polling result (raises a silent exception
+                    # until the first poll sets it)
+                    last_value.get()
+
+                    # Note that we also depend on the main function
+                    return fn()
+
+                return result_sync
+
+        return wrapper
 
 
 @add_example()
 def file_reader(
-    filepath: str
-    | os.PathLike[str]
-    | Callable[[], str]
-    | Callable[[], os.PathLike[str]],
+    filepath: (
+        str | os.PathLike[str] | Callable[[], str] | Callable[[], os.PathLike[str]]
+    ),
     interval_secs: float = 1,
     *,
     priority: int = 1,
@@ -224,9 +238,9 @@ def file_reader(
     Note that `file_reader` works only on single files, not directories of files.
 
     Both the `filepath` function and the decorated (file reading) function can read
-    reactive values and ~shiny.reactive.Calc objects. Any invalidations triggered by
-    reactive dependencies will apply to the reactive file reader object immediately (not
-    waiting for the `interval_secs` delay to expire).
+    reactive values and :func:`~shiny.reactive.calc` objects. Any invalidations
+    triggered by reactive dependencies will apply to the reactive file reader object
+    immediately (not waiting for the `interval_secs` delay to expire).
 
     Parameters
     ----------
@@ -239,18 +253,18 @@ def file_reader(
         error and close the session.
 
         If a function is used, make sure it is high performance (or is cached, i.e. use
-        a ~shiny.reactive.Calc), as it will be called very frequently.
+        a :class:`~shiny.reactive.calc)`, as it will be called very frequently.
     interval_secs
         The number of seconds to wait after each time the file metadata is checked.
         Note: depending on what other tasks are executing, the actual wait time may far
         exceed this value.
     priority
-        Reactive polling is implemented using an ~shiny.reactive.Effect to call
+        Reactive polling is implemented using an :func:`~shiny.reactive.effect` to call
         `poll_func` on a timer; use the `priority` argument to control the order of this
-        Effect's execution versus other Effects in your app. See ~shiny.reactive.Effect
-        for more details.
+        Effect's execution versus other Effects in your app. See
+        :func:`~shiny.reactive.effect` for more details.
     session
-        A :class:`~shiny.Session` instance. If not provided, it is inferred via
+        A :class:`~shiny.Session` instance. If not provided, a session is inferred via
         :func:`~shiny.session.get_current_session`. If there is no current session (i.e.
         `poll` is being created outside of the server function), the lifetime of this
         reactive poll object will not be tied to any specific session.
@@ -260,37 +274,48 @@ def file_reader(
     :
         A decorator that should be applied to a no-argument function that (expensively)
     reads whatever data is desired. (This function may be a regular function or a
-    coroutine function.) The result of the decorator is a reactive ~shiny.reactive.Calc
-    that always returns up-to-date data, and invalidates callers when changes are
-    detected via polling.
+    co-routine function.) The result of the decorator is a reactive
+    :func:`~shiny.reactive.calc` that always returns up-to-date data, and invalidates
+    callers when changes are detected via polling.
 
     See Also
     --------
-    ~shiny.reactive.poll
+    * :func:`~shiny.reactive.poll`
     """
 
     if isinstance(filepath, str):
         # Normalize filepath so it's always a function
 
-        filepath_value = filepath
+        filepath_str_value: str = filepath
 
         def filepath_func_str() -> str:
-            return filepath_value
+            return filepath_str_value
 
-        filepath = filepath_func_str
+        filepath_fn = filepath_func_str
     elif isinstance(filepath, os.PathLike):
-        filepath_value = filepath
+        # Can't use `# pyright: ignore[reportUnknownVariableType]` on the line below as
+        # Black can't format it properly
+        filepath_path_value: os.PathLike[str] = filepath  # pyright: ignore
 
         def filepath_func_pathlike() -> os.PathLike[str]:
-            return filepath_value
+            return filepath_path_value
 
-        filepath = filepath_func_pathlike
+        filepath_fn = filepath_func_pathlike
+    elif callable(filepath):
+        filepath_fn = filepath
+    else:
+        raise TypeError(
+            "`filepath` argument to reactive.file_reader() must be a str, "
+            "os.PathLike, or a no-argument function that returns one of those types."
+        )
 
     def check_timestamp():
-        path = filepath()
+        path = filepath_fn()
         return (path, os.path.getmtime(path), os.path.getsize(path))
 
     def wrapper(fn: Callable[[], T]) -> Callable[[], T]:
+        _utils.validate_no_params(fn, "reactive.file_reader")
+
         if _utils.is_async_callable(fn):
 
             @poll(

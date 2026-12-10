@@ -2,7 +2,7 @@ import urllib.request
 from pathlib import Path
 
 import duckdb
-import shinyswatch.theme as theme
+import shinyswatch
 from query import query_output_server, query_output_ui
 
 from shiny import App, reactive, ui
@@ -31,7 +31,6 @@ con = duckdb.connect(str(db_file), read_only=True)
 button_style = {"style": "margin: 15px"}
 
 app_ui = ui.page_fluid(
-    theme.flatly(),
     ui.panel_title("DuckDB query explorer"),
     ui.row(
         ui.column(
@@ -46,13 +45,11 @@ app_ui = ui.page_fluid(
             ),
             ui.br(),
             ui.row(
-                ui.markdown(
-                    """
+                ui.markdown("""
                     This app lets you explore a dataset using SQL and duckdb.
                     The data is stored in an on-disk [duckdb](https://duckdb.org/) database,
                     which leads to extremely fast queries.
-                    """
-                ),
+                    """),
             ),
         ),
         ui.column(
@@ -63,15 +60,16 @@ app_ui = ui.page_fluid(
             ),
         ),
     ),
+    theme=shinyswatch.theme.flatly,
 )
 
 
 def server(input, output, session):
-    mod_counter = reactive.Value(0)
+    mod_counter = reactive.value(0)
 
     query_output_server("initial_query", con=con, remove_id="initial_query")
 
-    @reactive.Effect
+    @reactive.effect
     @reactive.event(input.add_query)
     def _():
         counter = mod_counter.get() + 1
@@ -84,7 +82,7 @@ def server(input, output, session):
         )
         query_output_server(id, con=con, remove_id=id)
 
-    @reactive.Effect
+    @reactive.effect
     @reactive.event(input.show_meta)
     def _():
         counter = mod_counter.get() + 1
@@ -99,7 +97,7 @@ def server(input, output, session):
         )
         query_output_server(id, con=con, remove_id=id)
 
-    @reactive.Effect
+    @reactive.effect
     @reactive.event(input.rmv)
     def _():
         ui.remove_ui(selector="div:has(> #txt)")

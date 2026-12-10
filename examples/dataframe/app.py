@@ -1,8 +1,22 @@
 import pandas as pd
 import seaborn as sns
-from shinyswatch.theme import darkly
+import shinyswatch
 
 from shiny import App, Inputs, Outputs, Session, reactive, render, req, ui
+
+# A static subset of `sns.get_dataset_names()`. Calling that function makes a
+# network request to GitHub on every page load, which is unreliable in CI.
+dataset_names = [
+    "anagrams",
+    "anscombe",
+    "attention",
+    "diamonds",
+    "iris",
+    "mpg",
+    "penguins",
+    "tips",
+    "titanic",
+]
 
 
 def app_ui(req):
@@ -12,24 +26,29 @@ def app_ui(req):
         ui.head_content(
             ui.tags.meta(name="viewport", content="width=device-width, initial-scale=1")
         ),
-        darkly() if dark else None,
         light_dark_switcher(dark),
-        ui.input_select("dataset", "Dataset", sns.get_dataset_names()),
+        ui.input_select("dataset", "Dataset", dataset_names),
         ui.input_select(
             "selection_mode",
             "Selection mode",
-            {"none": "(None)", "single": "Single", "multiple": "Multiple"},
-            selected="multiple",
+            {
+                "none": "(None)",
+                "row": "Single row",
+                "rows": "Multiple rows",
+            },
+            selected="rows",
         ),
+        ui.input_switch("editable", "Edit", False),
         ui.input_switch("filters", "Filters", True),
         ui.input_switch("gridstyle", "Grid", True),
         ui.input_switch("fullwidth", "Take full width", True),
         ui.output_data_frame("grid"),
         ui.panel_fixed(
-            ui.output_text_verbatim("detail"),
+            ui.output_code("detail"),
             right="10px",
             bottom="10px",
         ),
+        theme=shinyswatch.theme.darkly if dark else None,
         class_="p-3",
     )
 
@@ -55,13 +74,12 @@ def light_dark_switcher(dark):
 
 
 def server(input: Inputs, output: Outputs, session: Session):
-    df: reactive.Value[pd.DataFrame] = reactive.Value()
+    df: reactive.value[pd.DataFrame] = reactive.value()
 
-    @reactive.Effect
+    @reactive.effect
     def update_df():
         return df.set(sns.load_dataset(req(input.dataset())))
 
-    @output
     @render.data_frame
     def grid():
         height = 350
@@ -72,7 +90,8 @@ def server(input: Inputs, output: Outputs, session: Session):
                 width=width,
                 height=height,
                 filters=input.filters(),
-                row_selection_mode=input.selection_mode(),
+                editable=input.editable(),
+                selection_mode=input.selection_mode(),
             )
         else:
             return render.DataTable(
@@ -80,10 +99,11 @@ def server(input: Inputs, output: Outputs, session: Session):
                 width=width,
                 height=height,
                 filters=input.filters(),
-                row_selection_mode=input.selection_mode(),
+                editable=input.editable(),
+                selection_mode=input.selection_mode(),
             )
 
-    @reactive.Effect
+    @reactive.effect
     @reactive.event(input.grid_cell_edit)
     def handle_edit():
         edit = input.grid_cell_edit()
@@ -91,16 +111,11 @@ def server(input: Inputs, output: Outputs, session: Session):
         df_copy.iat[edit["row"], edit["col"]] = edit["new_value"]
         df.set(df_copy)
 
-    @output
-    @render.text
+    @render.code
     def detail():
-        if (
-            input.grid_selected_rows() is not None
-            and len(input.grid_selected_rows()) > 0
-        ):
-            # "split", "records", "index", "columns", "values", "table"
-
-            return df().iloc[list(input.grid_selected_rows())]
+        selected_rows = grid.cell_selection()["rows"]
+        if len(selected_rows) > 0:
+            return df().iloc[list(selected_rows)]
 
 
 app = App(app_ui, server)

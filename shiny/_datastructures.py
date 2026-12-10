@@ -15,8 +15,6 @@ class PriorityQueueFIFO(Generic[T]):
     """
 
     def __init__(self) -> None:
-        # Using Tuple instead of tuple because in Python 3.8 and earlier, tuple isn't
-        # generic
         self._pq: PriorityQueue[tuple[int, int, T]] = PriorityQueue()
         self._counter: int = 0
 
@@ -24,10 +22,14 @@ class PriorityQueueFIFO(Generic[T]):
         """
         Add an item to the queue.
 
-        Parameters:
-           priority (int): The priority of the item. Higher priority items will
-                           come out of the queue before lower priority items.
-           item (T): The item to put in the queue.
+        Parameters
+        ----------
+        priority
+            The priority of the item. Higher priority items will come out of the queue
+            before lower priority items.
+
+        item
+            The item to put in the queue.
         """
         self._counter += 1
         self._pq.put((-priority, self._counter, item))

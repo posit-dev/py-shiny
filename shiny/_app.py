@@ -1,16 +1,37 @@
 from __future__ import annotations
 
-import copy
 import os
 import secrets
-from typing import Any, Callable, Optional, cast
+from contextlib import AsyncExitStack, asynccontextmanager
+from inspect import signature
+from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Literal,
+    Mapping,
+    Optional,
+    TypeVar,
+    cast,
+)
 
 import starlette.applications
-import starlette.exceptions
 import starlette.middleware
 import starlette.routing
 import starlette.websockets
-from htmltools import HTMLDependency, HTMLDocument, RenderedHTML, Tag, TagList
+from htmltools import (
+    HTMLDependency,
+    HTMLDocument,
+    HTMLTextDocument,
+    RenderedHTML,
+    Tag,
+    TagList,
+)
+
+if TYPE_CHECKING:
+    from htmltools import Tagified
+
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -19,15 +40,32 @@ from ._autoreload import InjectAutoreloadMiddleware, autoreload_url
 from ._connection import Connection, StarletteConnection
 from ._error import ErrorMiddleware
 from ._shinyenv import is_pyodide
-from ._utils import is_async_callable
-from .html_dependencies import jquery_deps, require_deps, shiny_deps
-from .http_staticfiles import StaticFiles
-from .session import Inputs, Outputs, Session, session_context
+from ._utils import guess_mime_type, is_async_callable, is_test_mode, sort_keys_length
+from ._websocket_origin import log_cross_origin_once, websocket_handshake_origin_action
+from .bookmark._global import as_bookmark_dir_fn
+from .bookmark._restore_state import RestoreContext, restore_context
+from .bookmark._types import (
+    BookmarkDirFn,
+    BookmarkRestoreDirFn,
+    BookmarkSaveDirFn,
+    BookmarkStore,
+)
+from .html_dependencies import _page_deps
+from .http_staticfiles import FileResponse, StaticFiles
+from .reactive._core import _reactive_environment
+from .session._session import AppSession, Inputs, Outputs, Session, session_context
+from .types import MISSING, MISSING_TYPE
+from .ui._page import DEPS_PLACEHOLDER, PageHtmlDocument, page_html
+
+T = TypeVar("T")
 
 # Default values for App options.
 LIB_PREFIX: str = "lib/"
 SANITIZE_ERRORS: bool = False
-SANITIZE_ERROR_MSG: str = "An error has occurred. Check your logs or contact the app author for clarification."
+SANITIZE_ERROR_MSG: str = (
+    "An error has occurred. Check your logs or contact the app author for clarification."
+)
+SANITIZE_OTEL_ERRORS: bool = True
 
 
 class App:
@@ -38,20 +76,40 @@ class App:
     ----------
     ui
         The UI definition for the app (e.g., a call to :func:`~shiny.ui.page_fluid` or
-        :func:`~shiny.ui.page_fixed`, with layouts and controls nested inside). You can
+        similar, with layouts and controls nested inside). You can
         also pass a function that takes a :class:`~starlette.requests.Request` and
         returns a UI definition, if you need the UI definition to be created dynamically
-        for each pageview.
+        for each pageview -- which is also what bookmarking requires. Finally, it can
+        be a complete HTML document that you own: either a :class:`~pathlib.Path` to an
+        HTML file, or a call to :func:`~shiny.ui.page_html`, which additionally lets
+        you attach your own :class:`~htmltools.HTMLDependency` objects. Such a document
+        is served as-is, and must contain
+        ``<meta name="shiny-dependency-placeholder" content="">`` (or the
+        ``deps_replace_pattern=`` passed to ``ui.page_html()``) to
+        mark where Shiny's HTML dependencies are inserted.
+
+        A ``Tag``, ``TagList``, or ``ui.page_html()`` result may equally be *returned
+        by* the function above, for a UI that varies per pageview. A ``Path`` may not:
+        it names a file to read once at startup, so a function that wants to serve a
+        file should return ``ui.page_html(path)``, which reads it per call.
     server
-        A function which is called once for each session, ensuring that each app is
+        A function which is called once for each session, ensuring that each session is
         independent.
     static_assets
-        An absolute directory containing static files to be served by the app.
+        Static files to be served by the app. If this is a string or Path object, it
+        must be a directory, and it will be mounted at `/`. If this is a dictionary,
+        each key is a mount point and each value is a file or directory to be served at
+        that mount point.
     debug
         Whether to enable debug mode.
+    test_mode
+        Whether to enable Shiny test mode. When ``None`` (the default), this follows
+        the ``SHINY_TESTMODE`` environment variable. When test mode is enabled, the
+        session records output values and serves a JSON snapshot at
+        ``/session/{id}/dataobj/shinytest``.
 
-    Example
-    -------
+    Examples
+    --------
 
     ```{python}
     #| eval: false
@@ -79,62 +137,122 @@ class App:
     may default to ``True`` in some production environments (e.g., Posit Connect).
     """
 
-    sanitize_error_msg: str = "An error has occurred. Check your logs or contact the app author for clarification."
+    sanitize_error_msg: str = (
+        "An error has occurred. Check your logs or contact the app author for clarification."
+    )
     """
     The message to show when an error occurs and ``SANITIZE_ERRORS=True``.
     """
 
-    ui: RenderedHTML | Callable[[Request], Tag | TagList]
+    sanitize_otel_errors: bool = True
+    """
+    Whether to sanitize error messages in OpenTelemetry spans and logs. When ``True``
+    (the default), exception messages are replaced with a generic message before being
+    sent to telemetry backends, preventing sensitive information from being leaked to
+    external observability systems. Set to ``False`` only in trusted development
+    environments where telemetry data is kept secure.
+
+    Note: This is separate from ``sanitize_errors`` which controls UI error messages.
+    ``SafeException`` messages bypass sanitization regardless of this setting.
+    """
+
+    ui: RenderedHTML | Callable[[Request], Tag | TagList | PageHtmlDocument]
     server: Callable[[Inputs, Outputs, Session], None]
+
+    _bookmark_save_dir_fn: BookmarkSaveDirFn | None | MISSING_TYPE
+    _bookmark_restore_dir_fn: BookmarkRestoreDirFn | None | MISSING_TYPE
+    _bookmark_store: BookmarkStore
 
     def __init__(
         self,
-        ui: Tag | TagList | Callable[[Request], Tag | TagList],
-        server: Optional[Callable[[Inputs, Outputs, Session], None]],
+        ui: (
+            Tag
+            | TagList
+            | Tagified
+            | Callable[[Request], Tag | TagList | Tagified | PageHtmlDocument]
+            | Path
+            | PageHtmlDocument
+        ),
+        server: (
+            Callable[[Inputs], None] | Callable[[Inputs, Outputs, Session], None] | None
+        ),
         *,
-        static_assets: Optional["str" | "os.PathLike[str]"] = None,
+        static_assets: Optional[str | Path | Mapping[str, str | Path]] = None,
+        # Document type as Literal to have clearer type hints to App author
+        bookmark_store: Literal["url", "server", "disable"] = "disable",
         debug: bool = False,
+        test_mode: bool | None = None,
     ) -> None:
+        # Used to store callbacks to be called when the app is shutting down (according
+        # to the ASGI lifespan protocol)
+        self._exit_stack = AsyncExitStack()
+
         if server is None:
+            self.server = noop_server_fn
+        elif len(signature(server).parameters) == 1:
+            self.server = wrap_server_fn_with_output_session(
+                cast(Callable[[Inputs], None], server)
+            )
+        elif len(signature(server).parameters) == 3:
+            self.server = cast(Callable[[Inputs, Outputs, Session], None], server)
+        else:
+            raise ValueError(
+                "`server` must have 1 (Inputs) or 3 parameters (Inputs, Outputs, Session)"
+            )
 
-            def _server(inputs: Inputs, outputs: Outputs, session: Session):
-                pass
-
-            server = _server
-
-        self.server = server
+        self._init_bookmarking(bookmark_store=bookmark_store, ui=ui)
 
         self._debug: bool = debug
+        self._test_mode: bool = is_test_mode() if test_mode is None else test_mode
+        """Whether Shiny test mode is enabled.
+
+        Defaults to the ``SHINY_TESTMODE`` env var when ``test_mode`` is ``None``.
+        """
 
         # Settings that the user can change after creating the App object.
         self.lib_prefix: str = LIB_PREFIX
         self.sanitize_errors: bool = SANITIZE_ERRORS
         self.sanitize_error_msg: str = SANITIZE_ERROR_MSG
+        self.sanitize_otel_errors: bool = SANITIZE_OTEL_ERRORS
 
-        if static_assets is not None:
-            if not os.path.isdir(static_assets):
-                raise ValueError(f"static_assets must be a directory: {static_assets}")
-            if not os.path.isabs(static_assets):
+        if static_assets is None:
+            static_assets = {}
+
+        if isinstance(static_assets, Mapping):
+            static_assets_map = {k: Path(v) for k, v in static_assets.items()}
+        else:
+            static_assets_map = {"/": Path(static_assets)}
+
+        for _, static_asset_path in static_assets_map.items():
+            if not static_asset_path.is_absolute():
                 raise ValueError(
-                    f"static_assets must be an absolute path: {static_assets}"
+                    f'static_assets must be an absolute path: "{static_asset_path}".'
+                    " Consider using one of the following instead:\n"
+                    f'  os.path.join(os.path.dirname(__file__), "{static_asset_path}")  OR'
+                    f'  pathlib.Path(__file__).parent/"{static_asset_path}"'
                 )
 
-        self._static_assets: str | os.PathLike[str] | None = static_assets
+        # Sort the static assets keys by descending length, to ensure that the most
+        # specific paths are mounted first. Suppose there are mounts "/foo" and "/". If
+        # "/" is first in the dict, then requests to "/foo/file.html" will never reach
+        # the second mount. We need to put "/foo" first and "/" second so that it will
+        # actually look in the "/foo" mount.
+        static_assets_map = sort_keys_length(static_assets_map, descending=True)
+        self._static_assets: dict[str, Path] = static_assets_map
 
-        self._sessions: dict[str, Session] = {}
+        self._sessions: dict[str, AppSession] = {}
 
-        self._sessions_needing_flush: dict[int, Session] = {}
+        # Sessions with outputs, errors, or input messages to send after the next
+        # round (R's `appsNeedingFlush`).
+        self._sessions_needing_output_flush: dict[str, AppSession] = {}
+        self._unregister_output_flush_hook: Optional[Callable[[], None]] = None
 
         self._registered_dependencies: dict[str, HTMLDependency] = {}
         self._dependency_handler = starlette.routing.Router()
 
-        if self._static_assets is not None:
+        for mount_point, static_asset_path in self._static_assets.items():
             self._dependency_handler.routes.append(
-                starlette.routing.Mount(
-                    "/",
-                    StaticFiles(directory=self._static_assets),
-                    name="shiny-app-static-assets-directory",
-                )
+                create_static_asset_route(mount_point, static_asset_path)
             )
 
         starlette_app = self.init_starlette_app()
@@ -145,14 +263,23 @@ class App:
             if is_async_callable(cast(Callable[[Request], Any], ui)):
                 raise TypeError("App UI cannot be a coroutine function")
             # Dynamic UI: just store the function for later
-            self.ui = cast("Callable[[Request], Tag | TagList]", ui)
+            self.ui = cast("Callable[[Request], Tag | TagList | PageHtmlDocument]", ui)
+        elif isinstance(ui, Path):
+            if not ui.is_absolute():
+                raise ValueError("Path to UI must be absolute")
+
+            # Read once, here: a `Path` names a file to serve, not a per-pageview UI
+            # value, so it is not something a UI function may return.
+            self.ui = self._render_page(page_html(ui), lib_prefix=self.lib_prefix)
+
         else:
             # Static UI: render the UI now and save the results
             self.ui = self._render_page(
-                cast("Tag | TagList", ui), lib_prefix=self.lib_prefix
+                cast("Tag | TagList | PageHtmlDocument", ui),
+                lib_prefix=self.lib_prefix,
             )
 
-    def init_starlette_app(self):
+    def init_starlette_app(self) -> starlette.applications.Starlette:
         routes: list[starlette.routing.BaseRoute] = [
             starlette.routing.WebSocketRoute("/websocket/", self._on_connect_cb),
             starlette.routing.Route("/", self._on_root_request_cb, methods=["GET"]),
@@ -187,23 +314,35 @@ class App:
         starlette_app = starlette.applications.Starlette(
             routes=routes,
             middleware=middleware,
+            lifespan=self._lifespan,
         )
 
         return starlette_app
 
-    def _create_session(self, conn: Connection) -> Session:
+    @asynccontextmanager
+    async def _lifespan(self, app: starlette.applications.Starlette):
+        async with self._exit_stack:
+            yield
+
+    def _create_session(self, conn: Connection) -> AppSession:
         id = secrets.token_hex(32)
-        session = Session(self, id, conn, debug=self._debug)
+        session = AppSession(self, id, conn, debug=self._debug)
         self._sessions[id] = session
         return session
 
-    def _remove_session(self, session: Session | str) -> None:
-        if isinstance(session, Session):
+    def _remove_session(self, session: AppSession | str) -> None:
+        if isinstance(session, AppSession):
             session = session.id
 
         if self._debug:
             print(f"remove_session: {session}", flush=True)
         del self._sessions[session]
+        # The hook keeps this app alive and runs after every round; drop it once
+        # there's no session left to flush.
+        if not self._sessions and self._unregister_output_flush_hook is not None:
+            self._unregister_output_flush_hook()
+            self._unregister_output_flush_hook = None
+            self._sessions_needing_output_flush.clear()
 
     def run(self, **kwargs: object) -> None:
         """
@@ -211,16 +350,37 @@ class App:
 
         Parameters
         ----------
-        kwargs
+        **kwargs
             Keyword arguments passed to :func:`~shiny.run_app`.
         """
         from ._main import run_app
 
-        run_app(self, **kwargs)
+        run_app(self, **kwargs)  # pyright: ignore[reportArgumentType]
 
     # ASGI entrypoint. Handles HTTP, WebSocket, and lifespan.
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         await self.starlette_app(scope, receive, send)
+
+    def on_shutdown(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """
+        Register a callback to be called when the app is shutting down. This can be
+        useful for cleaning up app-wide resources, like connection pools, temporary
+        directories, worker threads/processes, etc.
+
+        Parameters
+        ----------
+        callback
+            The callback to call. It should take no arguments, and any return value will
+            be ignored. Try not to raise an exception in the callback, as exceptions
+            during cleanup can hide the original exception that caused the app to shut
+            down.
+
+        Returns
+        -------
+        :
+            The callback, to allow this method to be used as a decorator.
+        """
+        return self._exit_stack.callback(callback)
 
     async def call_pyodide(self, scope: Scope, receive: Receive, send: Send) -> None:
         """
@@ -264,7 +424,7 @@ class App:
 
         See Also
         --------
-        ~shiny.Session.close
+        * :func:`~shiny.Session.close`
         """
         # convert to list to avoid modifying the dict while iterating over it, which
         # throws an error
@@ -280,8 +440,15 @@ class App:
         request for / occurs.
         """
         ui: RenderedHTML
+        restore_ctx = await RestoreContext.from_query_string(
+            request.url.query, app=self
+        )
+
         if callable(self.ui):
-            ui = self._render_page(self.ui(request), self.lib_prefix)
+            # At this point, if `app.bookmark_store != "disable"`, then we've already
+            # checked that `ui` is a function (in `App._init_bookmarking()`). No need to throw warning if `ui` is _not_ a function.
+            with restore_context(restore_ctx):
+                ui = self._render_page(self.ui(request), self.lib_prefix)
         else:
             ui = self.ui
         return HTMLResponse(content=ui["html"])
@@ -290,6 +457,17 @@ class App:
         """
         Callback which is invoked when a new WebSocket connection is established.
         """
+        action = websocket_handshake_origin_action(ws.headers, ws.scope.get("scheme"))
+        if action != "allow":
+            log_cross_origin_once(ws.headers, action)
+        if action == "reject":
+            # Rejecting the handshake before accept() makes the ASGI server
+            # respond to the upgrade request with a 403, and Starlette/
+            # uvicorn (unlike R's httpuv) never continue the upgrade after
+            # that: the session below is never reached.
+            await ws.close()
+            return
+
         await ws.accept()
         conn = StarletteConnection(ws)
         session = self._create_session(conn)
@@ -305,21 +483,37 @@ class App:
         action: str = request.path_params["action"]  # type: ignore
         subpath: str = request.path_params["subpath"]  # type: ignore
 
-        if session_id in self._sessions:
-            session: Session = self._sessions[session_id]
+        session = self._sessions.get(session_id)
+        # A refusal gets the same 404 as an unknown session ID.
+        if session is not None and session._request_from_session_user(request):
             with session_context(session):
                 return await session._handle_request(request, action, subpath)
 
         return JSONResponse({"detail": "Not Found"}, status_code=404)
 
     # ==========================================================================
-    # Flush
+    # Output flush
     # ==========================================================================
-    def _request_flush(self, session: Session) -> None:
-        # TODO: Until we have reactive domains, because we can't yet keep track
-        # of which sessions need a flush.
-        pass
-        # self._sessions_needing_flush[session.id] = session
+    def _request_output_flush(self, session: AppSession) -> None:
+        self._sessions_needing_output_flush[session.id] = session
+        if self._unregister_output_flush_hook is None:
+            self._unregister_output_flush_hook = (
+                _reactive_environment.on_round_finished(self._start_output_flushes)
+            )
+        _reactive_environment.request_round()
+
+    async def _start_output_flushes(self) -> None:
+        """
+        After each round, start an output flush for each requesting session.
+
+        Each session flushes in its own task (see `AppSession._start_output_flush()`),
+        so a slow client, or a slow `on_flush` callback, delays only its own session:
+        other sessions' output and the next round don't wait for it.
+        """
+        sessions = list(self._sessions_needing_output_flush.values())
+        self._sessions_needing_output_flush.clear()
+        for session in sessions:
+            session._start_output_flush()
 
     # ==========================================================================
     # HTML Dependency stuff
@@ -361,18 +555,117 @@ class App:
 
         self._registered_dependencies[dep_name] = dep
 
-    def _render_page(self, ui: Tag | TagList, lib_prefix: str) -> RenderedHTML:
-        ui_res = copy.copy(ui)
-        # Make sure requirejs, jQuery, and Shiny come before any other dependencies.
-        # (see require_deps() for a comment about why we even include it)
-        ui_res.insert(0, [require_deps(), jquery_deps(), shiny_deps()])
-        rendered = HTMLDocument(ui_res).render(lib_prefix=lib_prefix)
+    def _render_page(
+        self,
+        ui: Tag | TagList | PageHtmlDocument,
+        lib_prefix: str,
+    ) -> RenderedHTML:
+        # Every UI *value* type must be handled here, and nowhere else. This is the one
+        # place both `App(ui=)` and a UI function's return value are rendered, so
+        # handling a type here is what makes it work in both positions. Adding a UI
+        # type without doing so silently supports it in only one of them.
+        #
+        # `Path` is the exception, and is handled in `__init__()`: it names a file to
+        # read once at startup, not a UI value, so a UI function may not return one.
+        if isinstance(ui, Path):
+            raise TypeError(
+                "A UI function cannot return a `Path`. Return `ui.page_html(path)`"
+                " instead, which makes it clear the file is read on every call."
+            )
+
+        if isinstance(ui, HTMLDocument):
+            # Not supported: `HTMLDocument` builds a document out of a tag tree and
+            # hoists the dependencies it finds there into <head> in tree order, so
+            # Shiny's could only be appended after the app author's -- jQuery would
+            # load after the scripts that need it. Pass the tags themselves instead
+            # and let Shiny build the document.
+            raise TypeError(
+                "An `HTMLDocument` cannot be used as a UI. Pass its contents (a `Tag`"
+                " or `TagList`) instead, and Shiny will build the document -- or, for"
+                " a complete HTML document of your own, use `ui.page_html()`."
+            )
+
+        if isinstance(ui, HTMLTextDocument):
+            if not isinstance(ui, PageHtmlDocument):
+                raise TypeError(
+                    "A complete HTML document used as a UI must be created with"
+                    " `ui.page_html()`, which is what prefixes Shiny's own"
+                    " HTML dependencies onto the app author's."
+                )
+
+            # Render the document as-is: wrapping it in an HTMLDocument would nest
+            # <html> inside <html>.
+            rendered = ui.render(lib_prefix=lib_prefix)
+
+            # `render()` replaces `deps_replace_pattern` with the dependency markup,
+            # or silently does nothing if the pattern isn't in the document. The
+            # document always has dependencies, so a missing manifest means the
+            # pattern wasn't found -- i.e. we'd serve a page with no Shiny on it.
+            if "application/html-dependencies" not in rendered["html"]:
+                raise ValueError(
+                    "The UI document does not contain the string that marks where"
+                    " Shiny's HTML dependencies are inserted, so they could not be"
+                    " inserted. Add the `deps_replace_pattern=` passed to"
+                    " `ui.page_html()` (by default,"
+                    f" `{DEPS_PLACEHOLDER}`) to the document."
+                )
+        else:
+            # Use presence of the Bootstrap dependency as a signal that the UI uses a
+            # shiny.ui.page_*() function, in which case the Shiny CSS is already
+            # included.
+            has_bootstrap = any(
+                dep.name == "bootstrap" for dep in ui.get_dependencies()
+            )
+            # Compose a new TagList so this works for any UI input shape, including
+            # pre-tagified (and immutable) TagifiedTag/TagifiedTagList values that
+            # express mode produces (`run_express(...).tagify()` in `express/_run.py`).
+            ui_res = TagList(*_page_deps(include_css=not has_bootstrap), ui)
+            rendered = HTMLDocument(ui_res).render(lib_prefix=lib_prefix)
+
         self._ensure_web_dependencies(rendered["dependencies"])
         return rendered
 
+    # ==========================================================================
+    # Bookmarking
+    # ==========================================================================
 
-def is_uifunc(x: Tag | TagList | Callable[[Request], Tag | TagList]):
-    if isinstance(x, Tag) or isinstance(x, TagList) or not callable(x):
+    def _init_bookmarking(self, *, bookmark_store: BookmarkStore, ui: Any) -> None:
+        self._bookmark_save_dir_fn = MISSING
+        self._bookmark_restore_dir_fn = MISSING
+        self._bookmark_store = bookmark_store
+
+        if bookmark_store != "disable" and not callable(ui):
+            raise TypeError(
+                "App(ui=) must be a function that accepts a request object to allow the UI to be properly reconstructed from a bookmarked state."
+            )
+
+    @property
+    def bookmark_store(self) -> BookmarkStore:
+        return self._bookmark_store
+
+    def set_bookmark_save_dir_fn(self, bookmark_save_dir_fn: BookmarkDirFn):
+        self._bookmark_save_dir_fn = as_bookmark_dir_fn(bookmark_save_dir_fn)
+
+    def set_bookmark_restore_dir_fn(self, bookmark_restore_dir_fn: BookmarkDirFn):
+        self._bookmark_restore_dir_fn = as_bookmark_dir_fn(bookmark_restore_dir_fn)
+
+
+def is_uifunc(
+    x: (
+        Path
+        | Tag
+        | TagList
+        | Tagified
+        | Callable[[Request], Tag | TagList | Tagified | PageHtmlDocument]
+        | PageHtmlDocument
+    ),
+) -> bool:
+    if (
+        isinstance(x, Path)
+        or isinstance(x, Tag)
+        or isinstance(x, TagList)
+        or not callable(x)
+    ):
         return False
     else:
         return True
@@ -380,3 +673,49 @@ def is_uifunc(x: Tag | TagList | Callable[[Request], Tag | TagList]):
 
 def html_dep_name(dep: HTMLDependency) -> str:
     return dep.name + "-" + str(dep.version)
+
+
+def create_static_asset_route(
+    mount_point: str, static_asset_path: Path
+) -> starlette.routing.BaseRoute:
+    """
+    Create a Starlette route for serving static assets.
+
+    Parameters
+    ----------
+    mount_point
+        The mount point where the static assets will be served.
+    static_asset_path
+        The path on disk to the static assets.
+    """
+    if static_asset_path.is_dir():
+        return starlette.routing.Mount(
+            mount_point,
+            StaticFiles(directory=static_asset_path),
+            name="shiny-app-static-assets-" + mount_point,
+        )
+    else:
+        mime_type = guess_mime_type(static_asset_path, strict=False)
+
+        def file_response_handler(req: Request) -> FileResponse:
+            return FileResponse(static_asset_path, media_type=mime_type)
+
+        return starlette.routing.Route(
+            mount_point,
+            file_response_handler,
+            name="shiny-app-static-assets-" + mount_point,
+        )
+
+
+def noop_server_fn(input: Inputs, output: Outputs, session: Session) -> None:
+    pass
+
+
+def wrap_server_fn_with_output_session(
+    server: Callable[[Inputs], None],
+) -> Callable[[Inputs, Outputs, Session], None]:
+    def _server(input: Inputs, output: Outputs, session: Session):
+        # Only has 1 parameter, ignore output, session
+        server(input)
+
+    return _server

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..bookmark import restore_input
+
 __all__ = (
     "input_slider",
     "SliderValueArg",
@@ -8,15 +10,15 @@ __all__ = (
 )
 
 import math
-from datetime import date, datetime, timedelta
-from typing import Iterable, Optional, TypeVar, Union, cast
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Iterable, Optional, TypeVar, Union, cast
 
 from htmltools import HTML, Tag, TagAttrValue, TagChild, css, div, tags
 
 from .._docstring import add_example
-from .._namespaces import resolve_id
 from .._typing_extensions import NotRequired, TypedDict
-from ._html_dependencies import ionrangeslider_deps
+from ..module import resolve_id
+from ._html_deps_external import ionrangeslider_deps
 from ._utils import shiny_input_label
 
 # TODO: validate value(s) are within (min,max)?
@@ -47,7 +49,7 @@ class AnimationOptions(TypedDict):
 
     See Also
     --------
-    ~shiny.ui.input_slider
+    * :func:`~shiny.ui.input_slider`
     """
 
     interval: NotRequired[int]
@@ -98,7 +100,7 @@ def input_slider(
     animate
         ``True`` to show simple animation controls with default settings; ``False`` not
         to; or a custom settings list, such as those created using
-        :class:`AnimationOptions()`.
+        :class:`~AnimationOptions`.
     width
         The CSS width, e.g. '400px', or '100%'
     sep
@@ -132,17 +134,20 @@ def input_slider(
     ------
     ::: {.callout-note title="Server value"}
     A number, date, or date-time (depending on the class of value), or in the case of
-    slider range, a list of two numbers/dates/date-times.
+    slider range, a tuple of two numbers/dates/date-times.
     :::
 
     See Also
-    -------
-    ~shiny.ui.update_slider
+    --------
+    * :func:`~shiny.ui.update_slider`
     """
 
+    resolved_id = resolve_id(id)
     # Thanks to generic typing, max, value, etc. should be of the same type
     data_type = _slider_type(min)
-
+    restored_value = restore_input(resolved_id, value)
+    if restored_value is not value:
+        value = _decode_bookmarked_value(restored_value, data_type, default=value)
     # Make sure min, max, value, and step are all numeric
     # (converts dates/datetimes to milliseconds since epoch...this is the value JS wants)
     min_num = _as_numeric(min)
@@ -202,7 +207,7 @@ def input_slider(
     props = {k: str(v).lower() if isinstance(v, bool) else v for k, v in props.items()}
 
     slider_tag = div(
-        shiny_input_label(id, label),
+        shiny_input_label(resolved_id, label),
         tags.input(**props),
         *ionrangeslider_deps(),
         class_="form-group shiny-input-container",
@@ -221,7 +226,7 @@ def input_slider(
             tags.span(animate.get("pause_button", _pause_icon()), class_="pause"),
             href="#",
             class_="slider-animate-button link-secondary",
-            data_target_id=id,
+            data_target_id=resolved_id,
             data_interval=animate.get("interval", 500),
             data_loop=animate.get("loop", True),
         ),
@@ -241,13 +246,48 @@ def _slider_type(x: SliderValueArg) -> str:
     return "number"
 
 
+def _decode_bookmarked_value(value: Any, data_type: str, *, default: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        items = list(cast(Iterable[Any], value))
+        # A hand-edited bookmark URL can hold a range of the wrong length.
+        if len(items) != 2:
+            return default
+        return [_decode_bookmarked_item(item, data_type) for item in items]
+    return _decode_bookmarked_item(value, data_type)
+
+
+def _decode_bookmarked_item(value: Any, data_type: str) -> Any:
+    # Bookmark JSON stores dates and datetimes as ISO strings. Only decode date
+    # sliders; numeric slider values and all non-string values pass through.
+    if data_type in ("date", "datetime") and isinstance(value, str):
+        try:
+            return (
+                date.fromisoformat(value)
+                if data_type == "date"
+                else datetime.fromisoformat(value)
+            )
+        except ValueError:
+            # Preserve the client's existing handling of malformed bookmark values.
+            return value
+    return value
+
+
 def _as_numeric(x: SliderStepArg | datetime | date) -> float:
     if isinstance(x, timedelta):
         return x.total_seconds() * 1000
     if isinstance(x, datetime):
+        # A naive `datetime` carries no offset of its own, and the client decodes the
+        # value it sends back as UTC. Anchor it to UTC rather than letting
+        # `.timestamp()` assume the server's local timezone, which would shift the
+        # value by that offset on the round trip. Aware values are already absolute.
+        if x.tzinfo is None:
+            x = x.replace(tzinfo=timezone.utc)
         return x.timestamp() * 1000
     if isinstance(x, date):
-        return datetime(x.year, x.month, x.day).timestamp() * 1000
+        # Encode UTC midnight: the client formats and reads slider dates back in UTC
+        # (`formatDateUTC()` / `strftime.utc()`), so local midnight would shift the
+        # date by a day for any positive UTC offset.
+        return datetime(x.year, x.month, x.day, tzinfo=timezone.utc).timestamp() * 1000
     return x
 
 

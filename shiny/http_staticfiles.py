@@ -11,6 +11,10 @@ not true when running in native Python, we want to be as safe as possible.
 
 from __future__ import annotations
 
+import re
+
+from . import _utils
+
 __all__ = (
     "StaticFiles",
     "FileResponse",
@@ -22,12 +26,43 @@ from starlette.background import BackgroundTask
 
 if "pyodide" not in sys.modules:
     # Running in native mode; use starlette StaticFiles
+    import os
 
     import starlette.responses
     import starlette.staticfiles
+    from starlette.types import Scope
 
-    StaticFiles = starlette.staticfiles.StaticFiles  # type: ignore
+    from ._static_compression import maybe_compress_file_response
+
     FileResponse = starlette.responses.FileResponse  # type: ignore
+
+    # Wrapper for StaticFiles that fixes .js content-type issues on Windows 10 (see
+    # #1601) and gzip-compresses text files
+    class StaticFiles(starlette.staticfiles.StaticFiles):  # type: ignore
+        def file_response(
+            self,
+            full_path: str | os.PathLike[str],
+            stat_result: os.stat_result,
+            scope: Scope,
+            status_code: int = 200,
+        ) -> starlette.responses.Response:
+            resp = super().file_response(
+                full_path, stat_result, scope, status_code=status_code
+            )
+            if resp.headers.get("content-type", "").startswith("text/plain"):
+                correct_type = _utils.guess_mime_type(full_path)
+                resp.headers["content-type"] = (
+                    f"{correct_type}; charset={resp.charset}"
+                    if correct_type.startswith("text/")
+                    else correct_type
+                )
+                resp.media_type = correct_type
+            return maybe_compress_file_response(
+                resp,
+                full_path=full_path,
+                stat_result=stat_result,
+                scope=scope,
+            )
 
 else:
     # Running in wasm mode; must use our own simple StaticFiles
@@ -41,8 +76,6 @@ else:
     from starlette.responses import PlainTextResponse
     from starlette.types import Receive, Scope, Send
 
-    from . import _utils
-
     class StaticFiles:
         dir: pathlib.Path
         root_path: str
@@ -50,10 +83,12 @@ else:
         def __init__(self, *, directory: str | os.PathLike[str]):
             self.dir = pathlib.Path(os.path.realpath(os.path.normpath(directory)))
 
-        async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
             if scope["type"] != "http":
                 raise AssertionError("StaticFiles can't handle non-http request")
-            path = scope["path"]
+            # following starlette >=0.33, tested to be compatible with 0.32-0.37.2
+            root_path = scope.get("route_root_path", scope.get("root_path", ""))
+            path = scope.get("route_path", re.sub(r"^" + root_path, "", scope["path"]))
             path_segments = path.split("/")
             final_path, trailing_slash = _traverse_url_path(self.dir, path_segments)
             if final_path is None:
