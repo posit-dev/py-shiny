@@ -122,8 +122,10 @@ run code right before/after values are sent to the client, use
 If the payload is already JSON (e.g. a large file or API response), don't
 `json.loads()` it into a dict first: wrap it in `orjson.Fragment` (`orjson`
 ships with shiny) and it's sent as-is. The handler still receives a parsed
-object. Shiny doesn't validate it; invalid JSON is dropped by the browser with
-a console error.
+object. It must be UTF-8 (other bytes raise `UnicodeDecodeError`); decode
+other encodings first, e.g. `Path(...).read_text(encoding="latin-1")`. Beyond
+that Shiny doesn't validate it; invalid JSON is dropped by the browser with a
+console error.
 
 ```python
 from pathlib import Path

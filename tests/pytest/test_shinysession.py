@@ -414,6 +414,17 @@ async def test_send_message_encodes_values_the_stdlib_encoder_rejects(
 
 
 @pytest.mark.asyncio
+async def test_send_custom_message_fragment_must_be_utf8():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    with pytest.raises(UnicodeDecodeError):
+        await sess.send_custom_message("x", orjson.Fragment(b'"caf\xe9"'))
+
+    assert conn.sent == []
+
+
+@pytest.mark.asyncio
 async def test_send_custom_message_embeds_fragment_as_object():
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)

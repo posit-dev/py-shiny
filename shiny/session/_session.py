@@ -640,8 +640,9 @@ class Session(ABC):
             The message to send. To send JSON you've already encoded, pass it as an
             ``orjson.Fragment``: it's embedded in the message as-is instead of being
             encoded again, and the JavaScript handler receives the parsed object.
-            It isn't validated, so invalid JSON is only caught by the browser, which
-            drops the message.
+            It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
+            it isn't otherwise validated: invalid JSON is only caught by the browser,
+            which drops the message.
 
         Note
         ----
