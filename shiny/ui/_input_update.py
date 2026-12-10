@@ -54,10 +54,7 @@ from ._input_select import (
     SelectSelectedArg,
 )
 from ._input_select import _choice_value_strings as _select_choice_value_strings
-from ._input_select import (
-    _normalize_choices,
-    _render_choices,
-)
+from ._input_select import _normalize_choices, _render_choices
 from ._input_slider import SliderStepArg, SliderValueArg, _as_numeric, _slider_type
 from ._utils import JSEval, _session_on_flush_send_msg, extract_js_keys
 
@@ -754,6 +751,32 @@ def update_select(
     session.send_input_message(id, drop_none(msg))
 
 
+def _restored_selectize_value(
+    session: Session, id: str, choice_values: set[str]
+) -> str | list[str] | None:
+    """
+    Return the bookmarked value of input `id` if the session is restoring it, else
+    `None`. Only values found in `choice_values` are kept, so a bookmarked choice
+    that no longer exists doesn't leave the input empty. Values that aren't a string
+    or a list of strings (e.g. from a hand-edited bookmark URL) are ignored.
+
+    The value is only used during the session's first reactive flush. A later first
+    call must not replace what the user has picked since the restore.
+    """
+    ctx = session.bookmark._restore_context
+    if ctx is None or ctx._flushed:
+        return None
+    value: object = ctx.input.get(session.ns(id))
+    if isinstance(value, str):
+        return value if value in choice_values else None
+    if isinstance(value, list) and all(
+        isinstance(x, str) for x in cast(list[object], value)
+    ):
+        kept = [x for x in cast(list[str], value) if x in choice_values]
+        return kept if kept else None
+    return None
+
+
 class FlatSelectChoice(TypedDict):
     label: str
     value: str
@@ -787,7 +810,10 @@ def update_selectize(
         also supported, and in that case, the top-level keys are treated as
         ``<optgroup>`` labels.
     selected
-        The values that should be initially selected, if any.
+        The values that should be initially selected, if any. When `server=True` and
+        the session is restoring a bookmark, `None` means the bookmarked value is
+        selected if it is one of the `choices`. This only applies during the
+        session's first reactive flush.
     options
         Options to send to update, see `input_selectize` for details.
     server
@@ -840,6 +866,13 @@ def update_selectize(
                 )
 
         selected = resolve_selected(selected, _select_choice_value_strings(choices_))
+
+    if selected is None:
+        # The page can't mark a bookmarked value as selected before the server sends
+        # the choices, so fall back to the restored value.
+        selected = _restored_selectize_value(
+            session, id, choice_values={x["value"] for x in flat_choices}
+        )
 
     selected_values = normalize_selected_list(selected)
 

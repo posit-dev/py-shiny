@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import functools
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict
+from typing import TYPE_CHECKING, Any, Callable, Dict, cast
 
 from .bookmark import serializer_unserializable
 from .bookmark._serializers import can_serialize_input_file, serializer_file_input
@@ -10,6 +11,7 @@ from .testmode import _snapshot_preprocess_file_input
 
 if TYPE_CHECKING:
     from .session import Session
+    from .session._session import AppSession
 
 from .module import ResolvedId
 from .types import ActionButtonValue
@@ -249,6 +251,7 @@ def _(value: Any, name: ResolvedId, session: Session) -> Any:
         raise RuntimeError("No restore context found. Cannot restore file input.")
 
     restore_ctx_dir = Path(restore_ctx.dir)
+    upload_manager = cast("AppSession", session.root_scope())._file_upload_manager
 
     if len(value_list) > 0:
         tempdir_root = tempfile.TemporaryDirectory()
@@ -268,11 +271,14 @@ def _(value: Any, name: ResolvedId, session: Session) -> Any:
             tempdir.mkdir(parents=True, exist_ok=True)
             f["datapath"] = str(tempdir / Path(data_path).name)
             shutil.copy2(old_file, f["datapath"])
+            upload_manager.add_owned_path(f["datapath"])
 
     # Need to mark this input value with the correct serializer. When a file is
     # uploaded the usual way (instead of being restored), this occurs in
     # session$`@uploadEnd`.
-    session.input.set_serializer(name, serializer_file_input)
+    session.input.set_serializer(
+        name, functools.partial(serializer_file_input, owns=upload_manager.owns)
+    )
     session.input.set_snapshot_preprocess(name, _snapshot_preprocess_file_input)
 
     return value_list

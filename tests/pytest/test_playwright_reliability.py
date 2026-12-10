@@ -18,6 +18,7 @@ PLAYWRIGHT_REMOTE_ACTION = (
     / "setup-playwright-remote"
     / "action.yaml"
 )
+PLAYWRIGHT_REMOTE_START_SERVER = PLAYWRIGHT_REMOTE_ACTION.parent / "start-server.sh"
 
 
 def _load_module(name: str, path: Path) -> ModuleType:
@@ -29,10 +30,56 @@ def _load_module(name: str, path: Path) -> ModuleType:
     return module
 
 
+class _Mouse:
+    def __init__(self) -> None:
+        self.position: tuple[float, float] | None = None
+
+    def move(self, x: float, y: float) -> None:
+        self.position = (x, y)
+
+
 def test_remote_playwright_server_keeps_stdin_open() -> None:
-    action = PLAYWRIGHT_REMOTE_ACTION.read_text()
+    action = PLAYWRIGHT_REMOTE_START_SERVER.read_text()
 
     assert "--interactive" in action
+    assert "--tty" in action
+
+
+def test_shared_page_reset_handles_close_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    playwright_conftest = _load_module(
+        "playwright_conftest_for_close_failure_test", PLAYWRIGHT_TESTS / "conftest.py"
+    )
+
+    class BrokenPage:
+        def is_closed(self) -> bool:
+            return False
+
+        def goto(self, url: str) -> None:
+            raise PlaywrightError("Target page, context or browser has been closed")
+
+        def close(self) -> None:
+            raise PlaywrightError("Target page, context or browser has been closed")
+
+    class NewPage:
+        mouse = _Mouse()
+
+        def set_viewport_size(self, size: dict[str, int]) -> None:
+            assert size == {"width": 1920, "height": 1080}
+
+    new_page = NewPage()
+
+    def new_session_page(browser: object) -> NewPage:
+        return new_page
+
+    monkeypatch.setattr(playwright_conftest, "_new_session_page", new_session_page)
+
+    page_fixture: Callable[..., Any] = playwright_conftest.page.__wrapped__
+    session_holder = [BrokenPage()]  # type: ignore[list-item]
+    result = page_fixture(object(), session_holder)
+    assert result is new_page
+    assert session_holder == [new_page]
 
 
 def test_remote_playwright_readiness_uses_server_metadata() -> None:
@@ -51,6 +98,8 @@ def test_new_shared_page_does_not_repeat_initial_blank_navigation(
     )
 
     class NewPage:
+        mouse = _Mouse()
+
         def goto(self, url: str) -> None:
             raise AssertionError(f"new page redundantly navigated to {url}")
 
@@ -66,6 +115,7 @@ def test_new_shared_page_does_not_repeat_initial_blank_navigation(
 
     page_fixture: Callable[..., Any] = playwright_conftest.page.__wrapped__
     assert page_fixture(object(), []) is new_page
+    assert new_page.mouse.position == (0, 0)
 
 
 def test_dataframe_scroll_reacquires_a_cell_detached_during_render() -> None:

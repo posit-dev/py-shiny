@@ -211,6 +211,9 @@ def test_toolbar_select_update_choices(page: Page, app: ShinyAppProc) -> None:
     #  selected in the serverside update, so the input value retains its original
     expect(output).to_have_text("Update choices value: A")
     select_ctrl.expect_choices(["X", "Y", "Z"])
+    # Values must be listed in page order; the error says so
+    with pytest.raises(AssertionError, match="in a different order"):
+        select_ctrl.expect_choices(["Z", "Y", "X"], timeout=500)
 
     # Click again to switch back to A, B, C with B selected
     button.click()

@@ -14,7 +14,7 @@ from shiny.express import ui
 load_dotenv()
 chat_client = ChatOpenAI(
     api_key=os.environ.get("OPENAI_API_KEY"),
-    model="gpt-4o",
+    model="gpt-6.2-sol",
     system_prompt="You are a helpful assistant.",
 )
 
@@ -29,7 +29,7 @@ ui.page_opts(
 # Create and display a Shiny chat component
 chat = ui.Chat(
     id="chat",
-    messages=["Hello! How can I help you today?"],
+    greeting="Hello! How can I help you today?",
 )
 chat.ui()
 

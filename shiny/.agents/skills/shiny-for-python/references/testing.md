@@ -8,6 +8,11 @@ app in a subprocess. Use them instead of hand-written CSS selectors, raw
 locators, or `time.sleep()` — controller `expect_*` methods auto-wait and
 auto-retry.
 
+Playwright tests what the user sees. To test server logic alone — output
+values, calcs, error paths, modules — without a browser, use
+`shiny.testserver.test_server()` instead (`references/test-server.md`); it is
+faster and needs no Playwright install.
+
 ## Setup
 
 ```bash
@@ -141,11 +146,6 @@ See `references/debugging.md` for the full test-mode snapshot API.
 pytest test_app.py --headed                    # watch the browser
 pytest test_app.py --tracing retain-on-failure # then: playwright show-trace <trace.zip>
 ```
-
-## Generate a test with AI
-
-`shiny add test --app app.py` analyzes an app and writes a test file for it
-(requires `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with `--provider openai`).
 
 ## Common mistakes
 

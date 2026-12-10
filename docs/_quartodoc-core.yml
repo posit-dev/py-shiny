@@ -22,6 +22,7 @@ quartodoc:
         - ui.page_bootstrap
         - ui.page_auto
         - ui.page_output
+        - ui.page_html
     - title: UI Layouts
       desc: Control the layout of multiple UI components.
       contents:
@@ -236,7 +237,8 @@ quartodoc:
         - reactive.flush
         - reactive.poll
         - reactive.file_reader
-        - reactive.lock
+        - reactive.debounce
+        - reactive.throttle
         - req
     - title: Create and run applications
       desc: ""
@@ -290,11 +292,13 @@ quartodoc:
             - session.session_context
             - reactive.get_current_context
             - session.ClientData
+            - session.Session.user_data
             - session.Session.send_custom_message
             - session.Session.send_input_message
             - session.Session.on_flush
             - session.Session.on_flushed
             - session.Session.on_ended
+            - session.Session.run_once_when_idle
             - session.Session.dynamic_route
             - session.Session.allow_reconnect
             - session.Session.close
@@ -413,6 +417,7 @@ quartodoc:
         - render.download
         - render.transformer.output_transformer
         - render.transformer.resolve_value_fn
+        - reactive.lock
         # `ui.update_navs()` is deprecated (superseded by `ui.update_navset()`) but
         # still exists. It is deliberately left undocumented; uncomment to publish it.
         # - ui.update_navs

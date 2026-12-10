@@ -58,13 +58,16 @@ clean-test: FORCE
 
 typings/folium:
 	@echo "Creating folium stubs"
-	pyright --createstub folium
+	dir="$$(python -c "import importlib.util as u,os;print(os.path.dirname(u.find_spec('folium').origin))")" && \
+		pyrefly stubgen "$$dir/**/*.py" -o typings/folium --include-private
 typings/uvicorn:
 	@echo "Creating uvicorn stubs"
-	pyright --createstub uvicorn
+	dir="$$(python -c "import importlib.util as u,os;print(os.path.dirname(u.find_spec('uvicorn').origin))")" && \
+		pyrefly stubgen "$$dir/**/*.py" -o typings/uvicorn --include-private
 typings/seaborn:
 	@echo "Creating seaborn stubs"
-	pyright --createstub seaborn
+	dir="$$(python -c "import importlib.util as u,os;print(os.path.dirname(u.find_spec('seaborn').origin))")" && \
+		pyrefly stubgen "$$dir/**/*.py" -o typings/seaborn --include-private
 typings/matplotlib/__init__.pyi:
 	@echo "Creating matplotlib stubs"
 	mkdir -p typings
@@ -72,7 +75,7 @@ typings/matplotlib/__init__.pyi:
 	mv typings/python-type-stubs/stubs/matplotlib typings/
 	rm -rf typings/python-type-stubs
 
-pyright-typings: typings/folium typings/uvicorn typings/seaborn typings/matplotlib/__init__.pyi
+typings: FORCE typings/folium typings/uvicorn typings/seaborn typings/matplotlib/__init__.pyi
 
 check: check-format check-lint check-types check-tests  ## check code, style, types, and test (basic CI)
 check-fix: format check-lint check-types check-tests ## check and format code, style, types, and test
@@ -90,13 +93,13 @@ check-black: FORCE
 check-isort: FORCE
 	@echo "-------- Sorting imports with isort ---------"
 	isort --check-only --diff .
-check-pyright: pyright-typings
+check-pyright: typings
 	@echo "-------- Checking types with pyright --------"
 	pyright
-check-pyrefly: pyright-typings
+check-pyrefly: typings
 	@echo "-------- Checking types with pyrefly --------"
 	pyrefly check
-update-pyrefly-baseline: pyright-typings ## Accept current Pyrefly errors as the baseline
+update-pyrefly-baseline: typings ## Accept current Pyrefly errors as the baseline
 	pyrefly check --baseline pyrefly-baseline.json --update-baseline
 check-pytest: FORCE
 	@echo "-------- Running tests with pytest ----------"
@@ -145,7 +148,7 @@ install-repomix: install-npm FORCE ## Install repomix if not already installed
 
 update-testing-docs-repomix: install-repomix FORCE ## Generate repomix output for testing docs
 	@echo "-------- Generating repomix output for testing docs --------"
-	repomix docs/api/testing -o tests/inspect-ai/utils/scripts/repomix-output-testing.xml
+	repomix docs/api/testing --no-gitignore -o tests/inspect-ai/utils/scripts/repomix-output-testing.xml
 
 update-testing-docs-process: FORCE ## Process repomix output to generate testing documentation JSON
 	@echo "-------- Processing testing documentation --------"
@@ -186,6 +189,8 @@ clean-js: FORCE
 SUB_FILE:=
 PYTEST_BROWSERS:= --browser webkit --browser firefox --browser chromium
 PYTEST_DEPLOYS_BROWSERS:= --browser chromium
+# Arguments for `playwright install`, besides the browsers.
+PLAYWRIGHT_INSTALL_ARGS:= --with-deps
 # Per-test timeout (seconds) so a single hung test fails fast with a full
 # thread-stack dump instead of silently consuming the whole CI job.
 PLAYWRIGHT_TEST_TIMEOUT:= 120
@@ -213,6 +218,12 @@ PLAYWRIGHT_VERBOSE:= -v
 else
 PLAYWRIGHT_VERBOSE:=
 endif
+# Extra pytest options for one-off local runs, e.g.
+# `make playwright-shiny PYTEST_EXTRA_ARGS="--tracing on"` to record a
+# Playwright trace per test. See `playwright-show-trace` to open one.
+PYTEST_EXTRA_ARGS:=
+# A specific trace for `playwright-show-trace`; defaults to the newest one.
+TRACE:=
 
 
 # Full test path to playwright tests
@@ -227,7 +238,7 @@ install-playwright: FORCE
 	@if [ -n "$$PW_TEST_CONNECT_WS_ENDPOINT" ]; then \
 		echo "Using remote Playwright server at $$PW_TEST_CONNECT_WS_ENDPOINT"; \
 	else \
-		playwright install --with-deps $(PLAYWRIGHT_BROWSERS); \
+		playwright install $(PLAYWRIGHT_INSTALL_ARGS) $(PLAYWRIGHT_BROWSERS); \
 	fi
 
 install-rsconnect: FORCE
@@ -243,13 +254,25 @@ install-rsconnect: FORCE
 # Stale snapshots can still be cleaned up with an all-browser, unsharded run
 # using `--snapshot-update`.
 playwright: install-playwright ## All end-to-end tests with playwright; (TEST_FILE="" from root of repo)
-	pytest $(PLAYWRIGHT_VERBOSE) --snapshot-warn-unused --timeout=$(PLAYWRIGHT_TEST_TIMEOUT) --timeout-method=$(PLAYWRIGHT_TEST_TIMEOUT_METHOD) -o faulthandler_timeout=$(PLAYWRIGHT_FAULTHANDLER_TIMEOUT) $(TEST_FILE) $(PYTEST_BROWSERS)
+	pytest $(PLAYWRIGHT_VERBOSE) --snapshot-warn-unused --timeout=$(PLAYWRIGHT_TEST_TIMEOUT) --timeout-method=$(PLAYWRIGHT_TEST_TIMEOUT_METHOD) -o faulthandler_timeout=$(PLAYWRIGHT_FAULTHANDLER_TIMEOUT) $(TEST_FILE) $(PYTEST_BROWSERS) $(PYTEST_EXTRA_ARGS)
 
 playwright-debug: install-playwright ## All end-to-end tests, chrome only, headed; (TEST_FILE="" from root of repo)
-	pytest -c tests/playwright/playwright-pytest.ini $(TEST_FILE)
+	pytest -c tests/playwright/playwright-pytest.ini $(TEST_FILE) $(PYTEST_EXTRA_ARGS)
 
-playwright-show-trace: ## Show trace of failed tests
-	npx playwright show-trace test-results/*/trace.zip
+# `show-trace` takes exactly one trace, and `--tracing on` writes one per test,
+# so default to the most recently written trace rather than globbing them all.
+playwright-show-trace: ## Show a Playwright trace: the newest under test-results/, or TRACE="path/to/trace.zip"
+	@trace="$(TRACE)"; \
+	if [ -z "$$trace" ]; then \
+		trace=$$(ls -t test-results/*/trace.zip 2>/dev/null | head -1); \
+	fi; \
+	if [ -z "$$trace" ]; then \
+		echo "No trace found under test-results/. Record one with:"; \
+		echo "  make playwright-shiny SUB_FILE=\"inputs/test_foo.py\" PYTEST_EXTRA_ARGS=\"--tracing on\""; \
+		exit 1; \
+	fi; \
+	echo "npx playwright show-trace $$trace"; \
+	npx playwright show-trace "$$trace"
 
 # end-to-end tests with playwright; (SUB_FILE="" within tests/playwright/shiny/)
 playwright-shiny: FORCE
@@ -301,7 +324,8 @@ ci-install-wheel: FORCE
 install-deps: FORCE ## install dependencies
 	pip install -e ".[dev,test]" --upgrade
 ci-install-deps: FORCE
-	uv pip install -e ".[dev,test]"
+	# Keep CI on a Playwright release with a matching published Docker image.
+	uv pip install -e ".[dev,test]" "playwright==1.65.0"
 ci-install-py-shiny-templates-deps: FORCE
 	uv pip install -r py-shiny-templates/requirements.txt
 

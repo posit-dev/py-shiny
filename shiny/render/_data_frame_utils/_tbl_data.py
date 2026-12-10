@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, List, TypedDict, cast
+import operator
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable, List, SupportsIndex, TypedDict, cast
 
 import narwhals.stable.v1 as nw
 import orjson
 
+from ..._typing_extensions import TypeIs
 from ...session import Session, require_active_session
-from ...types import Jsonifiable, JsonifiableDict
-from ._html import as_cell_html, ui_must_be_processed
+from ...types import Jsonifiable, JsonifiableDict, ListOrTuple
+from ._html import as_cell_html, series_contains_htmltoolslike, ui_must_be_processed
 from ._types import (
     CellHtml,
     CellPatch,
     CellValue,
+    ColIndexes,
     ColsList,
     DataFrame,
     DataFrameT,
@@ -25,6 +29,7 @@ from ._types import (
 )
 
 __all__ = (
+    "as_col_indexes",
     "as_data_frame",
     "data_frame_to_native",
     "apply_frame_patches",
@@ -132,10 +137,9 @@ def apply_frame_patches(
 
     # Apply the patches
 
-    # Copy the data to make sure the original data is not modified in place.
-    # If https://github.com/narwhals-dev/narwhals/issues/1154 is resolved, this
-    # should be able to be removed.
-    nw_data = nw_data.clone()
+    # No copy of the data is needed: `scatter()` returns a new Series and
+    # `with_columns()` a new frame, so the original data is never modified in place
+    # (https://github.com/narwhals-dev/narwhals/issues/1154).
 
     # # https://discord.com/channels/1235257048170762310/1235257049626181656/1283415086722977895
     # # Using narwhals >= v1.7.0
@@ -150,54 +154,52 @@ def apply_frame_patches(
     # This allows for a single column to be updated in a single operation (rather than multiple updates to the same column)
     #
     # In; patches: List[Dict[row_index: int, column_index: int, value: Any]]
-    # Out; cell_patches_by_column: Dict[column_name: Any, List[Dict[row_index: int, value: Any]]]
+    # Out; cell_patches_by_column: Dict[column_index: int, List[Dict[row_index: int, value: Any]]]
     #
-    # Narwhals types `get_column(name)`'s `name` as `str`, but its docs note that pandas
-    # does allow non-string column names and that they work when passed to it, as there
-    # is no ambiguity:
-    # https://narwhals-dev.github.io/narwhals/api-reference/dataframe/#narwhals.dataframe.DataFrame.get_column
-    # This dict is not exported, so its key type is relaxed to match.
-    cell_patches_by_column: dict[Any, ScatterValues] = {}
+    # Patches arrive from the browser keyed by column *index*, and the column is read
+    # back out positionally, so the column name never enters the lookup. Names are not
+    # dependable keys: they may be empty or, in pandas, not even strings.
+    cell_patches_by_column: dict[int, ScatterValues] = {}
     for cell_patch in patches:
-        column_name = nw_data.columns[cell_patch["column_index"]]
-        if column_name not in cell_patches_by_column:
-            cell_patches_by_column[column_name] = {
+        column_index = cell_patch["column_index"]
+        if column_index not in cell_patches_by_column:
+            cell_patches_by_column[column_index] = {
                 "row_indexes": [],
                 "values": [],
             }
 
         # Append the row index and value to the column information
-        cell_patches_by_column[column_name]["row_indexes"].append(
+        cell_patches_by_column[column_index]["row_indexes"].append(
             cell_patch["row_index"]
         )
-        cell_patches_by_column[column_name]["values"].append(cell_patch["value"])
+        cell_patches_by_column[column_index]["values"].append(cell_patch["value"])
 
-    # Upgrade the Scatter info to new column Series objects
+    # Upgrade the Scatter info to new column Series objects.
+    # `nw_data[:, i]` selects positionally; the resulting Series keeps the column's
+    # name, which is what `with_columns()` below matches on.
     scatter_columns = [
-        nw_data.get_column(column_name).scatter(
+        nw_data[:, column_index].scatter(
             scatter_values["row_indexes"], scatter_values["values"]
         )
-        for column_name, scatter_values in cell_patches_by_column.items()
+        for column_index, scatter_values in cell_patches_by_column.items()
     ]
     # Apply patches to the nw data
     return nw_data.with_columns(*scatter_columns)
 
 
 # serialize_dtype ----------------------------------------------------------------------
-def serialize_dtype(col: nw.Series) -> FrameDtype:
+def serialize_dtype(dtype: DType, *, get_col: Callable[[], nw.Series]) -> FrameDtype:
+    """Return the type hint for a column of the given `dtype`.
 
-    from ._html import series_contains_htmltoolslike
-
-    dtype: DType = col.dtype
-
+    `get_col` is only called when the hint depends on the column's values (its
+    categories, or whether it holds HTML), so most columns are never read.
+    """
     if isinstance(dtype, nw.String):
         type_ = "string"
-
     elif dtype.is_numeric():
         type_ = "numeric"
-
     elif isinstance(dtype, (nw.Categorical, nw.Enum)):
-        categories = col.cat.get_categories().to_list()
+        categories = get_col().cat.get_categories().to_list()
         return {"type": "categorical", "categories": categories}
     elif isinstance(dtype, nw.Boolean):
         type_ = "boolean"
@@ -207,27 +209,20 @@ def serialize_dtype(col: nw.Series) -> FrameDtype:
         type_ = "datetime"
     elif isinstance(dtype, nw.Duration):
         type_ = "duration"
-    elif hasattr(nw, "Time") and isinstance(
-        dtype,
-        # https://github.com/narwhals-dev/narwhals/pull/2113
-        nw.Time,  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]
-    ):
+    elif isinstance(dtype, nw.Time):
         type_ = "time"
-    elif hasattr(nw, "Binary") and isinstance(
-        dtype,
-        # https://github.com/narwhals-dev/narwhals/pull/2243
-        nw.Binary,  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue]
-    ):
+    elif isinstance(dtype, nw.Binary):
         type_ = "binary"
     elif isinstance(dtype, nw.Object):
         type_ = "object"
-        if series_contains_htmltoolslike(col):
+        if series_contains_htmltoolslike(get_col()):
             type_ = "html"
-    elif isinstance(dtype, (nw.Struct, nw.List, nw.Array)):
+    elif dtype.is_nested():
+        # NOTE: Covers every nested dtype (`Struct`, `List`, `Array`, `Map`, ...)
         type_ = "object"
     else:
         type_ = "unknown"
-        if series_contains_htmltoolslike(col):
+        if series_contains_htmltoolslike(get_col()):
             type_ = "html"
 
     return {"type": type_}
@@ -243,7 +238,8 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     data = as_data_frame(into_data)
 
     type_hints = [
-        serialize_dtype(data.get_column(col_name)) for col_name in data.columns
+        serialize_dtype(dtype, get_col=partial(data.get_column, col_name))
+        for col_name, dtype in data.schema.items()
     ]
 
     # TODO-future-barret; Swich serialization to "by column", rather than "by row"
@@ -257,16 +253,27 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     #     sending it to the client!
     #   * The only serialization would occur during "send to browser"
     #   * This approach would lose the ability to upgrade the column type hints to "html"
-    data_rows = data.rows(named=False)
+
+    # Faster than `data.rows()` for tall frames, and pandas' nullable dtypes stay
+    # Python scalars (`itertuples()` yields numpy scalars, which orjson can't encode).
+    # shortcut: each column has a fixed cost, so frames with at least as many columns
+    # as rows are slower; revisit once narwhals builds rows column-wise
+    data_rows = list(zip(*(col.to_list() for col in data.iter_columns())))
 
     session: Session | None = None
     html_deps: list[RenderedDependency] = []
+    # Value types already checked and found not to be UI. `ui_must_be_processed()` is
+    # slow for values like `Decimal` or `pd.NA`, and a column repeats one type.
+    # shortcut: assumes the type decides UI-ness; revisit if an instance can gain
+    # `tagify()` on its own
+    non_ui_types: set[type] = set()
 
     # Collect all html deps and dedupe them. Send the html separately from its deps
     # Otherwise, serialize as `str()`
-    def default_orjson_serializer(val: Any) -> Jsonifiable:
+    def default_orjson_serializer(val: object) -> Jsonifiable:
         nonlocal session
-        if ui_must_be_processed(val):
+        val_type = type(val)
+        if val_type not in non_ui_types and ui_must_be_processed(val):
             if session is None:
                 session = require_active_session(None)
 
@@ -282,15 +289,18 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
             return cast(JsonifiableDict, cell_html_obj)
 
         # All other values are serialized as strings
+        non_ui_types.add(val_type)
         return str(val)
 
-    data_val = orjson.loads(
-        orjson.dumps(
-            data_rows,
-            default=default_orjson_serializer,
-            # option=(orjson.OPT_NAIVE_UTC),
-        )
+    payload = orjson.dumps(
+        data_rows,
+        default=default_orjson_serializer,
+        # option=(orjson.OPT_NAIVE_UTC),
     )
+    # Free the row tuples before decoding, so that they are not held in memory
+    # alongside the decoded rows
+    del data_rows
+    data_val = orjson.loads(payload)
 
     deduped_html_deps = (
         _resolve_processed_dependencies(html_deps) if len(html_deps) > 1 else html_deps
@@ -304,6 +314,91 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     }
 
 
+# as_col_indexes -----------------------------------------------------------------------
+def _is_col_position(col: str | SupportsIndex) -> TypeIs[SupportsIndex]:
+    """Whether `col` should be read as a column position rather than a column name.
+
+    Anything integer-like counts, not only `int`: `numpy` integers (what `np.where()`,
+    `np.arange()`, and `Index.get_indexer()` hand back) are the most likely source of a
+    position, and `isinstance(np.int64(0), int)` is `False`.
+
+    `bool` is integer-like in Python but is never a position here; the caller is
+    rejected instead, so that `[True, False]` cannot silently mean `[1, 0]`.
+    """
+    if isinstance(col, (str, bool)):
+        return False
+    return hasattr(col, "__index__")
+
+
+def as_col_indexes(
+    data: DataFrame[Any], cols: ListOrTuple[str | SupportsIndex]
+) -> ColIndexes:
+    """Resolve caller-supplied columns to column positions.
+
+    This is the single place where `subset_frame()` turns a column name into a column
+    position; everything downstream of it addresses columns by position only
+    (:data:`ColIndexes`), because names are not dependable identifiers: they may be
+    empty, and pandas allows names that are not strings. (Other name lookups still exist
+    elsewhere in the data frame code, e.g. `update_cell_value()` and `style_info_cols()`.)
+
+    Parameters
+    ----------
+    data
+        The data frame the columns belong to.
+    cols
+        Column names (`str`) or column positions (any integer-like value, e.g. `int` or
+        `numpy.int64`).
+
+        An integer is **always** read as a position, never as a label. The two cannot be
+        told apart otherwise, and narwhals reads a list of ints in the column slot
+        positionally, so a pandas frame whose labels are ints (e.g. `{5: ..., 3: ...}`)
+        must be addressed by position.
+
+    Raises
+    ------
+    TypeError
+        If a column is a `bool`. `bool` is a subclass of `int`, so accepting it would
+        read `[True, False]` as positions `[1, 0]` rather than as a mask.
+    ValueError
+        If a name is not a column of `data`, or if a position is negative or beyond the
+        last column.
+    """
+    data_columns = data.columns
+    ncol = len(data_columns)
+    # Built once, so that resolving many names stays linear in wide frames.
+    # Narwhals rejects duplicate column names, so each name maps to exactly one position.
+    col_positions = {name: i for i, name in enumerate(data_columns)}
+    col_indexes: list[int] = []
+    for col in cols:
+        if isinstance(col, bool):
+            raise TypeError(
+                f"Column {col!r} must be a column name (`str`) or a column position "
+                "(`int`), not a `bool`."
+            )
+        if _is_col_position(col):
+            col_index = operator.index(col)
+            if col_index < 0:
+                raise ValueError(
+                    f"Column position {col_index} must be greater than or equal to 0."
+                )
+            if col_index >= ncol:
+                raise ValueError(
+                    f"Column position {col_index} is out of range. "
+                    f"The data frame has {ncol} columns."
+                )
+            col_indexes.append(col_index)
+            continue
+        try:
+            col_indexes.append(col_positions[col])
+        # `TypeError`: an unhashable value (e.g. a list) is not a column name either
+        except (KeyError, TypeError):
+            raise ValueError(
+                f"Column name {col!r} not found in the data frame. "
+                "To select a column by position, pass an `int`."
+            ) from None
+    return col_indexes
+
+
 # subset_frame -------------------------------------------------------------------------
 def subset_frame(
     data: DataFrameT,
@@ -311,43 +406,37 @@ def subset_frame(
     rows: RowsList = None,
     cols: ColsList = None,
 ) -> DataFrameT:
-    """Return a subsetted DataFrame, based on row positions and column names.
+    """Return a subsetted DataFrame, based on row positions and column names or positions.
 
     Note that when None is passed, all rows or columns get included.
+
+    Known narwhals behavior: on polars, any selection that names columns positionally
+    renames a column whose name is `""` to `"column_<position in the result>"` -- both
+    the columns-only and the rows-and-columns branches below, e.g. selecting all of
+    `["a", "", "c"]` yields `["a", "column_1", "c"]` and selecting `[2, 1]` of it yields
+    `["c", "column_1"]`. Only the rows-only branch is unaffected. (polars 1.43.2,
+    narwhals 2.24.0)
     """
-    # Note that this type signature assumes column names are string objects.
-    # This is always true in Polars, but not in Pandas (e.g. a column name could be an
-    # int, or even a tuple of ints)
-
     # The nested if-else structure is used to navigate around narwhals' typing system and lack of `:` operator outside of `[`, `]`.
-
-    # Note: pyright resolves `DataFrame.__getitem__` to the overload returning `Self`
-    # (i.e. `DataFrameT`), but pyrefly resolves `Self` to the type variable's bound
-    # (`DataFrame[Any]`), hence the pyrefly ignores on the subsetted returns.
     if cols is None:
         if rows is None:
             return data
         else:
-            return data[rows, :]  # pyrefly: ignore[bad-return]
+            return data[rows, :]
     else:
-        # `cols` is not None
-        # Resolve each column to its position rather than its name. Narwhals reads a
-        # list of ints in the column slot as positions, so a non-string column name
-        # (e.g. pandas' integer labels) would be taken as a position instead: selecting
-        # the wrong columns, or raising `IndexError` when it is out of bounds.
-        col_indexes = [
-            col if isinstance(col, int) else data.columns.index(col) for col in cols
-        ]
+        # `cols` is not None. Resolve names to positions once, here, so that the
+        # subsetting below only ever deals with positions.
+        col_indexes = as_col_indexes(data, cols)
 
         # Return a DataFrame with no rows or columns
         # If there are no columns, there are no Series objects to support any rows
         if len(col_indexes) == 0:
-            return data[[], []]  # pyrefly: ignore[bad-return]
+            return data[[], []]
 
         if rows is None:
-            return data[:, col_indexes]  # pyrefly: ignore[bad-return]
+            return data[:, col_indexes]
         else:
-            return data[rows, col_indexes]  # pyrefly: ignore[bad-return]
+            return data[rows, col_indexes]
 
 
 class ScatterValues(TypedDict):

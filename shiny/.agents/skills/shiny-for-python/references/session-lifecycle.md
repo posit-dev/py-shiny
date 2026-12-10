@@ -53,6 +53,17 @@ destroyed, so writes after close are inert. An explicit `session.destroy(id)`
 on a live session does hard-destroy: reading a value from that scope afterwards
 raises `DestroyedReactiveError`.
 
+Both close and `session.destroy(id)` cancel an async effect (or render function)
+that is still running: `asyncio.CancelledError` is raised at its current
+`await`. Put cleanup in `try`/`finally`, not after the `await`, and don't swallow
+`CancelledError`. With `session.destroy(id)`, cleanup runs after the module's
+values are destroyed, so don't read them there: the `DestroyedReactiveError` is
+only logged, and the rest of the cleanup is skipped. Cleanup runs after the
+`on_ended` (or `on_destroy`) callbacks, so don't tear down something there that
+an effect's cleanup still needs, such as a connection pool. An effect that
+closes or destroys its own session keeps running. An `ExtendedTask` is not cancelled; call `task.cancel()` from
+`session.on_ended` if it should stop.
+
 ## Read the incoming request: `http_conn` and `clientdata`
 
 `session.http_conn` is the Starlette
@@ -98,17 +109,40 @@ def server(input, output, session):
         ui.insert_ui(ui.tags.script(f"fetch('{path}')..."), selector="body")
 ```
 
-## Hook the reactive flush: `on_flush` / `on_flushed`
+## Hook the output flush: `on_flush` / `on_flushed`
 
-A flush is when Shiny recomputes invalidated reactives and sends the resulting
-output updates to the client. `on_flush(fn)` runs *before* that send;
-`on_flushed(fn)` runs *after*. Both default to `once=True` (fire on the next
-flush only); pass `once=False` to run on every flush.
+Each session sends its outputs in one message once all of its effects have
+finished (an output flush). `on_flush(fn)` runs just before that send;
+`on_flushed(fn)` runs after. Both run on every output flush, whether or not it
+has outputs to send. Both default to `once=True` (fire on the next output flush
+only); pass `once=False` to run on every one.
 
 ```python
 def server(input, output, session):
     session.on_flushed(lambda: print("client updated"), once=False)
 ```
+
+## Store arbitrary per-session data: `session.user_data`
+
+A plain dict, created fresh for each session, for session-specific state that
+should not be reactive: a DB handle, a credential, a cache, a "set up once"
+flag. It is the right tool when code has only a `session` and no `server`
+closure to hang state on, such as a helper or module called from elsewhere.
+Modules share the root session's dict, so a write in a module is visible
+everywhere. It is available inside `on_ended` callbacks.
+
+```python
+def get_conn(session: Session):
+    if "db" not in session.user_data:
+        conn = connect()
+        session.user_data["db"] = conn
+        session.on_ended(conn.close)
+    return session.user_data["db"]
+```
+
+Mutate it in place; assigning a new dict (`session.user_data = {}`) raises an
+error. Use a `reactive.value` instead if the data should drive the UI, and a
+local variable in `server` if nothing else needs to reach it.
 
 ## Quick reference
 
@@ -117,17 +151,20 @@ def server(input, output, session):
 | Get the session in `server` | third arg: `def server(input, output, session)` |
 | Get the session elsewhere | `require_active_session(None)` |
 | Run cleanup on disconnect | `@session.on_ended` |
+| Per-session non-reactive data | `session.user_data["key"]` |
 | Request headers / cookies | `session.http_conn.headers` / `.cookies` |
 | Live browser URL (reactive) | `session.clientdata.url_*()` |
 | Per-session HTTP endpoint | `path = session.dynamic_route(name, handler)` |
-| Run before flush is sent | `session.on_flush(fn, once=False)` |
-| Run after flush is sent | `session.on_flushed(fn, once=False)` |
+| Run before outputs are sent | `session.on_flush(fn, once=False)` |
+| Run after outputs are sent | `session.on_flushed(fn, once=False)` |
 | Close the session | `await session.close()` |
 
 ## Common mistakes
 
 - Per-user state in a module-level global -> shared across all sessions; create
   it inside `server` (or a `reactive.value`) so each session gets its own.
+- Reassigning `session.user_data = {...}` -> raises; mutate the dict in place
+  (`session.user_data["key"] = value`).
 - Cleanup in `atexit`/module teardown -> fires once at shutdown, not per user;
   register it with `session.on_ended`.
 - Reading `session.clientdata.url_*()` at module scope or in a plain helper ->

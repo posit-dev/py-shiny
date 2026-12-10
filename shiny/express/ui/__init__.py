@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+# Deferred on Python 3.15+ (PEP 810) so that `shinychat` is not imported unless
+# the chat or markdown-stream components are used.
+__lazy_modules__ = {"shiny.ui._chat", "shiny.ui._markdown_stream"}
+
 from htmltools import (
     HTML,
     Tag,
@@ -50,6 +54,7 @@ from ...ui import (
     hover_opts,
     include_css,
     include_js,
+    page_html,
     hide_offcanvas,
     input_action_button,
     input_action_link,
@@ -246,6 +251,7 @@ __all__ = (
     "bind_task_button",
     "input_task_button",
     "input_text",
+    "page_html",
     "panel_title",
     "input_text_area",
     "insert_accordion_panel",

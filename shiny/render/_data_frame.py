@@ -731,25 +731,23 @@ class data_frame(
             val = await self._patches_fn(patches=patches)
             patches = tuple(val)
 
-        # Check to make sure `updated_infos` is a list of dicts with the correct keys
-        bad_patches_format = not isinstance(patches, list)
-        if not bad_patches_format:
-            for patch in patches:
-                if not (
-                    # Verify structure
-                    isinstance(patch, dict)
-                    # Verify types
-                    and isinstance(patch["row_index"], int)
-                    and isinstance(patch["column_index"], int)
-                    # # Do not check the value type here. It should be validated by
-                    # # `._set_cell_patch_map_patches()` later with more type hint context
-                    # and isinstance(updated_patch["value"], CellValue)
-                ):
-                    raise ValueError(
-                        f"The return value of {self.output_id}'s `_patches_fn()` "
-                        f"(typically set by `@{self.output_id}.set_patches_fn`) "
-                        f"must be a list where each item has a row_index (`int`), column_index (`int`), and value (`TagChild`)."
-                    )
+        # Check to make sure each patch is a dict with the correct keys
+        for patch in patches:
+            if not (
+                # Verify structure
+                isinstance(patch, dict)
+                # Verify types
+                and isinstance(patch.get("row_index"), int)
+                and isinstance(patch.get("column_index"), int)
+                # # Do not check the value type here. It should be validated by
+                # # `._set_cell_patch_map_patches()` later with more type hint context
+                # and isinstance(updated_patch["value"], CellValue)
+            ):
+                raise ValueError(
+                    f"The return value of {self.output_id}'s `_patches_fn()` "
+                    f"(typically set by `@{self.output_id}.set_patches_fn`) "
+                    f"must be a list where each item has a row_index (`int`), column_index (`int`), and value (`TagChild`)."
+                )
 
         # Add (or overwrite) new cell patches by setting each patch into the cell patch map
         jsonifiable_processed_patches = self._set_cell_patch_map_patches(patches)
@@ -858,8 +856,8 @@ class data_frame(
             The new value to set the cell to.
         row
             The row index of the cell to update.
-        column
-            The column index of the cell to update.
+        col
+            The column index or name of the cell to update.
         """
         # TODO-barret; Test these assertions
         # Convert column name to index if necessary
@@ -1138,12 +1136,23 @@ class data_frame(
 
             for val in sort:
                 val_dict: ColumnSort
-                if isinstance(val, int):
-                    desc = nw_data[:, val].dtype.is_numeric()
-                    val_dict = {"col": val, "desc": desc}
-                val_dict: ColumnSort = (
-                    val if isinstance(val, dict) else {"col": val, "desc": True}
-                )
+                # Each entry is either a full `ColumnSort` dict or a bare
+                # column index to be upgraded per the docstring default.
+                if isinstance(val, dict):
+                    val_dict = val
+                else:
+                    assert isinstance(val, int)
+                    # Checked again below for every entry, but a negative index
+                    # must be rejected before it reaches `nw_data[:, val]`,
+                    # where it would silently wrap around and compute `desc`
+                    # from the wrong column.
+                    assert 0 <= val < ncol
+                    # Bare column indices sort descending for number-like
+                    # columns and ascending for everything else.
+                    val_dict = {
+                        "col": val,
+                        "desc": nw_data[:, val].dtype.is_numeric(),
+                    }
                 assert isinstance(val_dict, dict)
                 assert isinstance(val_dict["col"], int)
                 assert 0 <= val_dict["col"] < ncol

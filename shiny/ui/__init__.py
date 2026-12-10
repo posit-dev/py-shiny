@@ -3,6 +3,10 @@ Tools for creating user interfaces including: custom components, HTML components
 layout helpers, page-level containers, and more.
 """
 
+# Deferred on Python 3.15+ (PEP 810) so that `shinychat` is not imported unless
+# the chat or markdown-stream components are used.
+__lazy_modules__ = {"shiny.ui._chat", "shiny.ui._markdown_stream"}
+
 from htmltools import (
     HTML,
     Tag,
@@ -157,6 +161,7 @@ from ._page import (
     page_fixed,
     page_fluid,
     page_navbar,
+    page_html,
     page_output,
     page_sidebar,
 )
@@ -368,6 +373,7 @@ __all__ = (
     "page_bootstrap",
     "page_auto",
     "page_output",
+    "page_html",
     # _popover
     "popover",
     # _valuebox

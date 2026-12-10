@@ -8,14 +8,14 @@ from app_utils import load_dotenv
 from chatlas import ChatBedrockAnthropic
 
 from shiny import reactive
-from shiny.express import ui
+from shiny.express import input, ui
 
 # Either explicitly set the AWS environment variables before launching the app, or set
 # them in a file named `.env`. The `python-dotenv` package will load `.env` as
 # environment variables which can be read by `os.getenv()`.
 load_dotenv()
 chat_client = ChatBedrockAnthropic(
-    model="anthropic.claude-3-sonnet-20240229-v1:0",
+    model="global.anthropic.claude-sonnet-5-5",
 )
 
 # Some sidebar input controls to populate a prompt and trigger the stream
