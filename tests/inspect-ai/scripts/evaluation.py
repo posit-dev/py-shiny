@@ -309,12 +309,12 @@ GRADE: [C/P/I]
 Explanation: [Brief explanation focusing ONLY on how well the specified criteria were met for EXISTING components]
         """,
         grade_pattern=r"GRADE:\s*([CPI])",
-        model=get_model("openai/gpt-5-nano-2025-08-07"),
+        model=get_model("openai/gpt-6-luna"),
     )
 
     return Task(
         dataset=samples,
         solver=generate(),
         scorer=scorer,
-        model=get_model("openai/gpt-5-nano-2025-08-07"),
+        model=get_model("openai/gpt-6-luna"),
     )

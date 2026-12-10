@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New features
 
+* Helpers and modules that only have a `session` can now keep per-session state that isn't reactive, such as a user's credentials or a database connection, in `session.user_data`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
+
 * New `reactive.debounce()` and `reactive.throttle()` limit how often a fast-changing value, such as text being typed or a slider being dragged, reruns the slow work that depends on it. `debounce` waits until the value stops changing for a set time; `throttle` lets a change through at most once per time window. Put them under `@reactive.calc`, or call them on an existing input or calc, as in `reactive.debounce(input.search, 0.5)` (#564).
 
 * Python 3.15 is now supported (#2519).
@@ -36,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Improvements
 
 * `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
+
+* On Python 3.15 and later, `import shiny` defers imports of `narwhals`, `shinychat`, and the CLI and server dependencies until first use. In a warm-cache benchmark on CPython 3.15.0, `import shiny` took about 140 ms, down from 310 ms (#2564).
+
+* Shiny now uses UTF-8 for theme CSS and SCSS, `shiny create` templates, bundled Agent Skills, and pytest generator data files. This keeps non-ASCII text consistent across locales (#2564).
 
 * On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open (#2651).
 
@@ -92,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The `js-react` package template no longer throws a browser error when its output is empty. (Thanks, @archit15singh!) (#2618)
 
 * The `js-output` package template no longer throws a browser error when its render function returns `None` (#2629).
+
+* With `bookmark_store="server"`, restoring a bookmark no longer gives two `ui.input_file()` inputs the same file when their uploads share a file type, such as one `.csv` each. Previously the last input's file replaced the others'. (Thanks, @SAMARTHJAISWAL!) (#2615)
 
 ## [1.9.0] - 2026-10-29
 
