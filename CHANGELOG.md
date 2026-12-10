@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improvements
 
-* `session.send_custom_message()` now accepts any mapping as the message, such as a `TypedDict`, which type checkers used to reject (#PRNUM).
+* `session.send_custom_message()` now accepts any mapping as the message, such as a `TypedDict`, which type checkers used to reject (#2654).
 
 * `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
 
