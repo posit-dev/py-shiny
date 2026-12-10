@@ -41,6 +41,7 @@ from ._connection import Connection, StarletteConnection
 from ._error import ErrorMiddleware
 from ._shinyenv import is_pyodide
 from ._utils import guess_mime_type, is_async_callable, is_test_mode, sort_keys_length
+from ._websocket_origin import log_cross_origin_once, websocket_handshake_origin_action
 from .bookmark._global import as_bookmark_dir_fn
 from .bookmark._restore_state import RestoreContext, restore_context
 from .bookmark._types import (
@@ -51,6 +52,7 @@ from .bookmark._types import (
 )
 from .html_dependencies import _page_deps
 from .http_staticfiles import FileResponse, StaticFiles
+from .reactive._core import _reactive_environment
 from .session._session import AppSession, Inputs, Outputs, Session, session_context
 from .types import MISSING, MISSING_TYPE
 from .ui._page import DEPS_PLACEHOLDER, PageHtmlDocument, page_html
@@ -240,7 +242,10 @@ class App:
 
         self._sessions: dict[str, AppSession] = {}
 
-        # self._sessions_needing_flush: dict[int, AppSession] = {}
+        # Sessions with outputs, errors, or input messages to send after the next
+        # round (R's `appsNeedingFlush`).
+        self._sessions_needing_output_flush: dict[str, AppSession] = {}
+        self._unregister_output_flush_hook: Optional[Callable[[], None]] = None
 
         self._registered_dependencies: dict[str, HTMLDependency] = {}
         self._dependency_handler = starlette.routing.Router()
@@ -332,6 +337,12 @@ class App:
         if self._debug:
             print(f"remove_session: {session}", flush=True)
         del self._sessions[session]
+        # The hook keeps this app alive and runs after every round; drop it once
+        # there's no session left to flush.
+        if not self._sessions and self._unregister_output_flush_hook is not None:
+            self._unregister_output_flush_hook()
+            self._unregister_output_flush_hook = None
+            self._sessions_needing_output_flush.clear()
 
     def run(self, **kwargs: object) -> None:
         """
@@ -446,6 +457,17 @@ class App:
         """
         Callback which is invoked when a new WebSocket connection is established.
         """
+        action = websocket_handshake_origin_action(ws.headers, ws.scope.get("scheme"))
+        if action != "allow":
+            log_cross_origin_once(ws.headers, action)
+        if action == "reject":
+            # Rejecting the handshake before accept() makes the ASGI server
+            # respond to the upgrade request with a 403, and Starlette/
+            # uvicorn (unlike R's httpuv) never continue the upgrade after
+            # that: the session below is never reached.
+            await ws.close()
+            return
+
         await ws.accept()
         conn = StarletteConnection(ws)
         session = self._create_session(conn)
@@ -461,21 +483,37 @@ class App:
         action: str = request.path_params["action"]  # type: ignore
         subpath: str = request.path_params["subpath"]  # type: ignore
 
-        if session_id in self._sessions:
-            session: AppSession = self._sessions[session_id]
+        session = self._sessions.get(session_id)
+        # A refusal gets the same 404 as an unknown session ID.
+        if session is not None and session._request_from_session_user(request):
             with session_context(session):
                 return await session._handle_request(request, action, subpath)
 
         return JSONResponse({"detail": "Not Found"}, status_code=404)
 
     # ==========================================================================
-    # Flush
+    # Output flush
     # ==========================================================================
-    def _request_flush(self, session: AppSession) -> None:
-        # TODO: Until we have reactive domains, because we can't yet keep track
-        # of which sessions need a flush.
-        pass
-        # self._sessions_needing_flush[session.id] = session
+    def _request_output_flush(self, session: AppSession) -> None:
+        self._sessions_needing_output_flush[session.id] = session
+        if self._unregister_output_flush_hook is None:
+            self._unregister_output_flush_hook = (
+                _reactive_environment.on_round_finished(self._start_output_flushes)
+            )
+        _reactive_environment.request_round()
+
+    async def _start_output_flushes(self) -> None:
+        """
+        After each round, start an output flush for each requesting session.
+
+        Each session flushes in its own task (see `AppSession._start_output_flush()`),
+        so a slow client, or a slow `on_flush` callback, delays only its own session:
+        other sessions' output and the next round don't wait for it.
+        """
+        sessions = list(self._sessions_needing_output_flush.values())
+        self._sessions_needing_output_flush.clear()
+        for session in sessions:
+            session._start_output_flush()
 
     # ==========================================================================
     # HTML Dependency stuff

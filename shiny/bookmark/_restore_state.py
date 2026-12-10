@@ -74,9 +74,10 @@ class RestoreState:
 
         return name.removeprefix(prefix)
 
-    def _state_within_namespace(self, prefix: str) -> "RestoreState":
+    def _state_within_namespace(self, ns: ResolvedId) -> "RestoreState":
         # Given a restore state object, return a modified version that's scoped to this
         # namespace.
+        prefix = str(ns + ns._sep)
 
         # Keep only `input` that are in the scope, and rename them
         input = {
@@ -95,7 +96,8 @@ class RestoreState:
         # TODO: Barret; Is this for file inputs?!?
         dir = self.dir
         if dir is not None:
-            dir = dir / prefix
+            # Matches the subdirectory `BookmarkProxy._scoped_on_bookmark()` saves to
+            dir = dir / ns
             # Here was a check for if dir doesn't exist, then dir <- NULL
             # But this is confounded with url vs file system, so we'll just
             # assume that the directory exists.
@@ -127,7 +129,14 @@ class RestoreContext:
     # from the onRestore function.
     values: dict[str, Any]
 
+    _flushed: bool
+    """
+    Set to `True` the first time `flush_pending()` is called. For a session's restore
+    context, that is the end of the session's first reactive flush.
+    """
+
     def __init__(self):
+        self._flushed = False
         self.reset()
 
     def reset(self) -> None:
@@ -225,6 +234,7 @@ class RestoreContext:
     # This should be called before a restore context is popped off the stack.
     def flush_pending(self) -> None:
         self.input.flush_pending()
+        self._flushed = True
 
     def as_state(self) -> RestoreState:
         """
