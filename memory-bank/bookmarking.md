@@ -141,6 +141,13 @@ Register with `session.input.set_serializer(id, fn)`, where
 - `shiny.password` input handler → `serializer_unserializable` (never saved).
 - `uploadEnd` in `AppSession` and the `shiny.file` handler →
   `serializer_file_input` (copies files into `state_dir`, stores basenames).
+  It's registered as `functools.partial(serializer_file_input,
+  owns=<FileUploadManager>.owns)` and refuses to copy a file the session didn't
+  write; `owns` reads the live set, so later uploads and restores count. It
+  returns copies of the file-info dicts so the live input keeps its full paths,
+  and returns `None` for a reset (`None`) file input. The `shiny.file` handler
+  records each restored copy with `add_owned_path()` so a restored session can
+  be bookmarked again.
 
 Input handlers receive the root `AppSession` and the fully resolved id, so these
 land in the root `Inputs._serializers`, which is what `_serialize()` reads.

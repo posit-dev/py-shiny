@@ -1006,6 +1006,28 @@ def _validate_destroy_id(id: Id) -> None:
         )
 
 
+def _datapaths(val: object) -> list[object]:
+    """
+    The `datapath` of each dict in a client value shaped like file input info.
+
+    Only a list of dicts is inspected, the shape of both single and multiple
+    uploads. Other shapes are left alone so other inputs aren't rejected by
+    accident. Only `datapath` is matched, since it's the one key app code opens.
+    A `None` (JSON `null`) `datapath` names no file, so it's skipped too.
+    """
+    # Incoming JSON arrays are decoded as tuples.
+    if not isinstance(val, (list, tuple)):
+        return []
+
+    datapaths: list[object] = []
+    for item in cast("tuple[object, ...]", val):
+        if isinstance(item, dict):
+            datapath = cast("dict[str, object]", item).get("datapath")
+            if datapath is not None:
+                datapaths.append(datapath)
+    return datapaths
+
+
 # ======================================================================================
 # AppSession
 # ======================================================================================
@@ -1343,6 +1365,23 @@ class AppSession(Session):
                     keys[1], val, ResolvedId(keys[0]), self
                 )
 
+            # Checked after any input handler runs, so a client can't slip a value
+            # past it under a type whose handler passes values through unchanged
+            # (e.g. `shiny.number`).
+            for datapath in _datapaths(val):
+                # A file input's `datapath` is only set by the server (`uploadEnd`,
+                # or the `shiny.file` handler on bookmark restore, which records the
+                # files it copies). A client value naming any other path could point
+                # app code at any server file.
+                if not self._file_upload_manager.owns(datapath):
+                    raise ValueError(
+                        f"Input '{keys[0]}' sent a list of dicts with a `datapath` "
+                        "that this session didn't write. A list of dicts with a "
+                        "`datapath` key is treated as uploaded file info, so its paths "
+                        "must come from the server. If this is a custom input, rename "
+                        "its `datapath` key."
+                    )
+
             # The keys[0] value is already a fully namespaced id; make that explicit by
             # wrapping it in ResolvedId, otherwise self.input will throw an id
             # validation error.
@@ -1446,7 +1485,12 @@ class AppSession(Session):
             self.input[ResolvedId(input_id)]._set(file_data)
 
             # This also occurs during input handler: shiny.file
-            self.input.set_serializer(input_id, serializer_file_input)
+            self.input.set_serializer(
+                input_id,
+                functools.partial(
+                    serializer_file_input, owns=self._file_upload_manager.owns
+                ),
+            )
 
             # Like R's @uploadEnd: scrub the nondeterministic tempdir out of the
             # value shown in test-mode snapshots.

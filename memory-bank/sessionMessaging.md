@@ -66,6 +66,10 @@ wrong-state message raises `ProtocolError`.
 - Keys may be `"id:type"`. The `type` part is passed through
   `shiny/input_handler.py` `input_handlers._process_value` (register with
   `input_handlers.add(type)`). More than one `:` raises `ValueError`.
+- After any input handler runs, a value shaped like file info (a list or tuple
+  of dicts) is checked: every dict with a non-`None` `datapath` must name a file
+  the session wrote (`FileUploadManager.owns()`, an exact string match), or `ValueError` closes the
+  session. See "Trusting `datapath`" below.
 - Every value is set with `Value._set(val, force=True)`: a value the client
   resends (e.g. `{priority: "event"}`) always invalidates dependents, matching
   R's `dedupe=FALSE`.
@@ -103,6 +107,30 @@ Built-in handlers are registered in `AppSession._init_message_handlers`:
    serializer and snapshot preprocessor.
 - Upload temp dirs are removed by an `on_ended` hook
   (`_register_session_ended_callbacks`).
+
+#### Trusting `datapath`
+
+App code opens `input.<id>()[0]["datapath"]`, so a `datapath` must only ever be
+a path the server wrote. The browser never sends one: `uploadInit` gets only
+`name`/`size`/`type` (any client `datapath` is overwritten), the path is built
+in `file_begin()` during the POST, and the file binding always sends its value
+typed as `shiny.file`. But any client can send any JSON for any input id, so:
+
+- `FileUploadManager` records the path of every file the session writes:
+  uploads (`file_begin()`) and files the `shiny.file` handler copies in on
+  bookmark restore (`add_owned_path()`). `owns(path)` is an exact string match.
+  Don't resolve the client path (`os.path.realpath()`): that touches the
+  filesystem, and on Windows a UNC path connects to the named host.
+- `_manage_inputs()` (`_datapaths()`) rejects a list/tuple of dicts holding a
+  `datapath` that isn't owned. A `None` `datapath` names no file and is skipped. It runs after input handlers because
+  `shiny.number` and `shiny.password` pass values through unchanged. Only that
+  shape and only the `datapath` key are matched: other shapes are left alone to
+  avoid false positives, and matching other keys would let a forged value dodge
+  the check by adding or dropping one.
+- `serializer_file_input` only copies owned files (see `bookmarking.md`).
+
+The server can't lock file input ids instead: it doesn't know which ids are
+file inputs until the first upload, and a forged value doesn't need one.
 
 ### HTTP side channel
 
