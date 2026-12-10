@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New features
 
+* Helpers and modules that only have a `session` can now keep per-session state that isn't reactive, such as a user's credentials or a database connection, in `session.user_data`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
+
 * New `reactive.debounce()` and `reactive.throttle()` limit how often a fast-changing value, such as text being typed or a slider being dragged, reruns the slow work that depends on it. `debounce` waits until the value stops changing for a set time; `throttle` lets a change through at most once per time window. Put them under `@reactive.calc`, or call them on an existing input or calc, as in `reactive.debounce(input.search, 0.5)` (#564).
 
 * Python 3.15 is now supported (#2519).
