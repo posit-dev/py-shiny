@@ -2582,8 +2582,14 @@ def orjson_default(value: object) -> object:
     column names. Named tuples become lists, as `json` sends them. Subclasses of
     `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
     strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
-    Other mappings, such as a `MappingProxyType`, become `dict`s.
+    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
+    isn't a number type, becomes `bool`.
     """
+    # Look numpy up rather than import it: it's optional, and a value can only be a
+    # `numpy.bool_` if numpy is already imported
+    numpy = sys.modules.get("numpy")
+    if numpy is not None and isinstance(value, numpy.bool_):
+        return bool(value)
     if isinstance(value, numbers.Integral):
         return int(value)
     if isinstance(value, numbers.Real):

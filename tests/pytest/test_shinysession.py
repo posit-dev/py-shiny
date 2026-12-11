@@ -218,6 +218,14 @@ async def test_send_message_numpy_scalars_are_plain_numbers():
 
 
 @pytest.mark.asyncio
+async def test_send_message_numpy_bools_are_plain_bools():
+    # e.g. `ui.update_checkbox(value=df["x"].any())`
+    text = await sent_text({"custom": {"x": [np.bool_(True), np.bool_(False)]}})
+
+    assert strict_json_loads(text) == {"custom": {"x": [True, False]}}
+
+
+@pytest.mark.asyncio
 async def test_send_message_numpy_scalar_beside_left_out_value():
     with pytest.warns(SessionWarning, match=r"Left `custom` out.*64-bit"):
         text = await sent_text({"values": {"n": np.int64(2)}, "custom": {"x": 2**70}})
