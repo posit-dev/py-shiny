@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   await session.send_custom_message("my-handler", orjson.Fragment(encoded))
   ```
 
+* New `shiny.json.to_json()` and `shiny.json.from_json()` encode and decode JSON the same way Shiny does for its messages to the browser, including `NaN` as `null`, NumPy numbers, dates, and `orjson.Fragment` values. `to_json()` takes a `default=` function for values it can't encode, such as `bytes`. Packages that send their own messages, such as shinywidgets, can use them instead of their own encoder (#2656).
+
 ### Improvements
 
 * `session.send_custom_message()` and `session.send_input_message()` now accept any mapping as the message, such as a `TypedDict`, which type checkers used to reject, or an `orjson.Fragment`. The new `shiny.types.MappingOrFragment` type names this. `session.set_message_handler()` now accepts a handler that returns any value, such as a NumPy number or an `orjson.Fragment`, since the response is encoded like other messages to the browser. Read-only mappings such as `MappingProxyType` can now be sent anywhere in a message to the browser, including inside a custom message or an input update; they used to raise `TypeError`. NumPy booleans, such as the result of `df["x"].any()`, are now sent as `true`/`false` instead of raising `TypeError` (#2654).
