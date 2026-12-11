@@ -493,6 +493,56 @@ async def test_send_message_read_only_mapping_in_an_input_update():
 
 
 @pytest.mark.asyncio
+async def test_send_input_message_accepts_any_mapping_or_fragment():
+    # Pyright checks that a `TypedDict` and an `orjson.Fragment` are accepted
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    typed: CountMessage = {"id": "a", "n": 1}
+
+    sess.send_input_message("a", typed)
+    sess.send_input_message("b", orjson.Fragment(b'{"value":2}'))
+    await sess._send_queued_outputs()
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {
+        "values": {},
+        "errors": {},
+        "inputMessages": [
+            {"id": "a", "message": {"id": "a", "n": 1}},
+            {"id": "b", "message": {"value": 2}},
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_set_message_handler_accepts_any_return_type():
+    # Pyright checks that these handlers are accepted; the browser gets their values
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    def numpy_number() -> np.int64:
+        return np.int64(1)
+
+    async def fragment() -> orjson.Fragment:
+        return orjson.Fragment(b"[2]")
+
+    def nothing() -> None:
+        return None
+
+    sess.set_message_handler("numpy_number", numpy_number)
+    sess.set_message_handler("fragment", fragment)
+    sess.set_message_handler("nothing", nothing)
+    for tag, method in enumerate(["numpy_number", "fragment", "nothing"]):
+        await sess._dispatch({"method": method, "args": [], "tag": tag})
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"response": {"tag": 0, "value": 1}},
+        {"response": {"tag": 1, "value": [2]}},
+        {"response": {"tag": 2, "value": None}},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_send_custom_message_passes_str_through():
     # shinywidgets encodes its own JSON and sends the `str`; its JavaScript handler
     # calls `JSON.parse()` on it

@@ -367,6 +367,8 @@ quartodoc:
             - types.MISSING
             - types.FileInfo
             - types.ImgData
+            - name: types.MappingOrFragment
+              dynamic: false
             - types.NavSetArg
             - ui.Sidebar
             - ui.CardItem

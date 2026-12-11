@@ -6,6 +6,7 @@ import warnings
 # TODO-barret-render.data_frame; Add examples!
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Union, cast
 
+import orjson
 from htmltools import Tag
 
 from .. import otel, reactive, ui
@@ -679,7 +680,7 @@ class data_frame(
 
     def _set_patches_handler_impl(
         self,
-        handler: Callable[..., Awaitable[Jsonifiable]] | None,
+        handler: Callable[..., Awaitable[object | orjson.Fragment]] | None,
     ) -> str:
         """
         Set the client patches request handler for the data frame.
