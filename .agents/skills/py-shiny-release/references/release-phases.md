@@ -367,7 +367,10 @@ PR, once rstudio/shiny has tagged the release:
 - [ ] Check the image really has the new shiny: the build log should say
       `this is package 'shiny' version 'X.Y.Z.8000'`.
 - [ ] Open a shinylive PR that sets `R_SHINY_VERSION = X.Y.Z.8000`, and rebase the release
-      branch on it once merged.
+      branch on it once merged. In the same PR, make the newest `r` entry in
+      `shiny_versions.json` that shiny (`X.Y.Z`): run `make update_shiny_versions`, which
+      reads CRAN, and check its R list ends at `X.Y.Z`. Nothing else catches a stale R list
+      in a default build ([posit-dev/shinylive#324](https://github.com/posit-dev/shinylive/issues/324)).
 
 rwasm, which builds the image, always takes shiny from `r-wasm/shiny@webr-safari` (its
 `inst/webr-remotes` list), whatever branch or fork the release comes from. So a test release
