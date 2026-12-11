@@ -15,27 +15,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `reactive.poll()` and `reactive.file_reader()` no longer check for a new value as soon as the decorator is applied; the first check now happens in the session's first reactive flush. Outputs, calcs, and effects that read the value are unaffected. Code that reads it elsewhere before then, such as inside `reactive.isolate()` directly in the server function, now raises instead of getting the value: move that read into a calc or effect. `reactive.file_reader()` also no longer raises when the decorator is applied to a missing file; the error is raised when the value is read, and clears once the file exists (#2576).
 
-### Lifecycle changes
-
-* `reactive.invalidate_later()`'s first argument is renamed from `delay` to `delay_secs`, to make clear it's in seconds, not milliseconds. Passing `delay=` still works but is deprecated (#2604).
+* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key. Reported by @aeonframework (GHSA-74pg-mp2r-j78f).
 
 * `render.DataGrid.to_payload()` and `render.DataTable.to_payload()` now return `"data"` as already-encoded JSON (an `orjson.Fragment`) instead of a list of rows, so the rows go to the browser without being decoded and encoded again. To read them, use `orjson.loads(orjson.dumps(payload["data"]))` (#2614).
+
+### Deprecations
+
+* `reactive.invalidate_later()`'s first argument is renamed from `delay` to `delay_secs`, to make clear it's in seconds, not milliseconds. Passing `delay=` still works but is deprecated (#2604).
 
 ### New features
 
 * New `reactive.debounce()` and `reactive.throttle()` limit how often a fast-changing value, such as text being typed or a slider being dragged, reruns the slow work that depends on it. `debounce` waits until the value stops changing for a set time; `throttle` lets a change through at most once per time window. Put them under `@reactive.calc`, or call them on an existing input or calc, as in `reactive.debounce(input.search, 0.5)` (#564).
 
-* `session.send_custom_message()` now accepts JSON you've already encoded, wrapped in an `orjson.Fragment`. It's embedded in the message as-is, so the JavaScript handler receives the parsed object, and a large payload isn't encoded a second time on the server and parsed a second time in the browser (#2614).
+* New `session.user_data` keeps per-session state that isn't reactive, such as a user's credentials or a database connection, for helpers and modules that only have a `session`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
+
+* `session.send_custom_message()` and `session.send_input_message()` now accept JSON you've already encoded, wrapped in an `orjson.Fragment`, as the whole message or nested inside one, and a `session.set_message_handler()` handler can return one. It's embedded as-is, so the JavaScript side receives the parsed object, and a large payload isn't encoded a second time on the server and parsed a second time in the browser. The new `shiny.types.MappingOrFragment` type names what the two send methods accept, for annotating your own helpers (#2614, #2654).
 
   ```python
   await session.send_custom_message("my-handler", orjson.Fragment(encoded))
   ```
 
-* New `session.user_data` keeps per-session state that isn't reactive, such as a user's credentials or a database connection, for helpers and modules that only have a `session`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
-
 ### Improvements
 
 * Apps load faster: Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves, including those from other packages (such as `shinychat`) and from your app's `static_assets` (#2636).
+
+* Large messages to the browser, such as big output values, are now encoded several times faster, so other sessions on the same process wait less. `@render.data_frame` benefits most: for 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB (#2614).
 
 * Shiny pages now load the minified `shiny.min.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source. (Thanks, @rvben!) (#2620)
 
@@ -43,43 +47,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * On Python 3.15 and later, `import shiny` defers imports of `narwhals`, `shinychat`, and the CLI and server dependencies until first use. In a warm-cache benchmark on CPython 3.15.0, `import shiny` took about 140 ms, down from 310 ms (#2564).
 
-* Shiny now uses UTF-8 for theme CSS and SCSS, `shiny create` templates, bundled Agent Skills, and pytest generator data files. This keeps non-ASCII text consistent across locales (#2564).
-
-* Shiny can now be installed alongside `orjson` 3.10.2 or later (previously 3.10.7), such as in Pyodide 0.27 (#2594).
-
-* On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open (#2651).
+* More kinds of values can be sent to the browser. `session.send_custom_message()` and `session.send_input_message()` accept any mapping as the message, such as a `TypedDict`, which type checkers used to reject. Any message to the browser, including a custom message or an input update, can now hold read-only mappings such as `MappingProxyType`, and `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, all of which used to raise `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null`. A `session.set_message_handler()` handler can now return anything another message can hold, such as a NumPy number (#2614, #2654).
 
 * A malformed message from the browser now closes the session with a clear error, such as `Message 'method' must be a string.`, instead of an unrelated `TypeError` traceback (#2607).
 
 * `playwright.controller.InputCheckboxGroup.expect_selected()`, and similar `expect_*()` methods, expect values in the order they appear on the page. When you give the right values in the wrong order, the error message now says so (#2632).
 
-* `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB (#2614).
+* Shiny can now be installed alongside `orjson` 3.10.2 or later (previously 3.10.7), such as in Pyodide 0.27 (#2594).
 
-* `session.send_custom_message()` and `session.send_input_message()` now accept any mapping as the message, such as a `TypedDict`, which type checkers used to reject, or an `orjson.Fragment`. The new `shiny.types.MappingOrFragment` type names this. Read-only mappings such as `MappingProxyType` can now be sent anywhere in a message to the browser, including inside a custom message or an input update; they used to raise `TypeError`. NumPy booleans, such as the result of `df["x"].any()`, are now sent as `true`/`false` instead of raising `TypeError` (#2654). `session.send_custom_message()` and other messages to the browser also accept `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null`. Large messages are also encoded several times faster (#2614).
-
-* `session.set_message_handler()` now accepts a handler that returns any value, such as a NumPy number or an `orjson.Fragment`, since the response is encoded like other messages to the browser (#2654).
-
-* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key. Reported by @aeonframework (GHSA-74pg-mp2r-j78f).
+* Shiny now uses UTF-8 for theme CSS and SCSS, `shiny create` templates, bundled Agent Skills, and pytest generator data files. This keeps non-ASCII text consistent across locales (#2564).
 
 ### Bug fixes
+
+* On Posit Connect and shinyapps.io, download links, file uploads, server-side selectize choices, and `session.dynamic_route()` URLs now only work for the logged-in user who owns the session. Before, another logged-in user who got hold of one of these links (for example, a copied download URL) could use it while the original user's session was open (#2651).
+
+* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them, such as an output in a tab that hasn't been opened yet, or one whose render function is defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action (#2649). A compact output, such as a one-line `@render.text`, no longer briefly grows to the busy spinner's size and back on every quick recalculation, and an empty `@render.ui` output now shows a busy spinner while it calculates, instead of staying blank (#2649).
+
+* `reactive.poll()` and `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642). `reactive.poll()` also now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
+
+* `session.send_custom_message()` and input updates such as `ui.update_numeric()` no longer fail with a `TypeError` such as `Object of type int64 is not JSON serializable` when given a NumPy integer or boolean, such as `df["x"].sum()` or `df["x"].any()` (#2614, #2654).
 
 * A `NaN` or infinite number, including a NumPy float, is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error (#2614).
 
 * An output whose value can't be sent to the browser, such as a custom renderer's value holding a `set`, now shows an error in that output (`Can't send the value of output 'tags' to the browser: Object of type set is not JSON serializable`), and the other outputs keep updating. It used to raise a `TypeError` that closed the session. `session.send_custom_message()`, input updates such as `ui.update_numeric()`, and calls such as `ui.notification_show()` and `ui.Progress.set()` raise a `TypeError` that names the message type or input; the last two used to fail silently, so nothing was shown. A `session.set_message_handler()` handler whose return value can't be sent now answers the request with an error instead of closing the session. Integers beyond 64 bits and strings with lone surrogates now count as values that can't be sent; the browser rounds such integers anyway (#2614, #2657).
 
-* Outputs no longer stay faded out, or show a busy spinner forever, when the server isn't computing them, such as an output in a tab that hasn't been opened yet, or one whose render function is defined later (for example, inside an effect). An output in a hidden tab also no longer keeps the page-level busy bar from appearing during a slow action (#2649). A compact output, such as a one-line `@render.text`, no longer briefly grows to the busy spinner's size and back on every quick recalculation, and an empty `@render.ui` output now shows a busy spinner while it calculates, instead of staying blank (#2649).
+* `ui.modal_show()` dialogs now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers (#2649).
 
-* `App(debug=True)` no longer raises `UnicodeEncodeError` and stops a logged message that holds a character the console can't show, such as an emoji when Windows sends output to a file. The character is printed escaped instead (#2614).
-
-* `playwright.controller.NavPanel.click()` now works when `ui.page_navbar()` or `ui.navset_bar()` has collapsed its tabs behind the toggler button, as happens in windows or iframes narrower than 768px (#2597).
-
-* `reactive.poll()` and `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642). `reactive.poll()` also now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
-
-* `session.bookmark.on_bookmarked()` and other bookmark callbacks on a module session: a callback that replaces a cancelled one no longer runs twice on each bookmark. (Thanks, @archit15singh!) (#2619) Callbacks registered after the module is destroyed no longer keep running on every later bookmark; Shiny now warns and skips them. To keep the callback, register it from a new module session (#2628).
-
-* `session.send_custom_message()` and input updates such as `ui.update_numeric()` no longer fail with `TypeError: Object of type int64 is not JSON serializable` when given a NumPy integer, such as `df["x"].sum()` (#2614).
-
-* `shiny create`'s `js-react` package template no longer throws a browser error when its output is empty. (Thanks, @archit15singh!) (#2618) Its `js-output` template no longer throws a browser error when its render function returns `None` (#2629).
+* `ui.input_text_area()` no longer puts an inline `width: 100%` on the `<textarea>` when `width=` isn't given, so your own CSS width rules for it now take effect. The default look is unchanged. Tests that call `playwright.controller.InputTextArea.expect_width(None)` on such a textarea need updating. (Thanks, @Rodrigo-Palma!) (#2507)
 
 * `ui.input_file()` values no longer change when a server bookmark is saved; before, each file's `datapath` was cut down to its bare file name after the save. With `bookmark_store="server"`, restoring a bookmark no longer gives two `ui.input_file()` inputs the same file when their uploads share a file type, such as one `.csv` each; previously the last input's file replaced the others'. (Thanks, @SAMARTHJAISWAL!) (#2615) With `multiple=True`, the progress bar no longer jumps back to 0% each time the next file starts uploading (#2649).
 
@@ -87,11 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `ui.input_slider()` date and datetime sliders, both single-value and range, now restore their bookmarked values instead of resetting to their minimum. (Thanks, @rvben!) (#2612)
 
-* `ui.input_text_area()` no longer puts an inline `width: 100%` on the `<textarea>` when `width=` isn't given, so your own CSS width rules for it now take effect. The default look is unchanged. Tests that call `playwright.controller.InputTextArea.expect_width(None)` on such a textarea need updating. (Thanks, @Rodrigo-Palma!) (#2507)
-
-* `ui.modal_show()` dialogs now appear above a full-screen `ui.card()` instead of behind it. Entering full screen also closes any open dropdowns, tooltips, and popovers (#2649).
-
 * `ui.update_selectize(server=True)` now restores a bookmarked selection when `selected=` isn't given and the bookmarked value is one of the new `choices`, instead of selecting the first choice (#2630).
+
+* `session.bookmark.on_bookmarked()` and other bookmark callbacks on a module session: a callback that replaces a cancelled one no longer runs twice on each bookmark. (Thanks, @archit15singh!) (#2619) Callbacks registered after the module is destroyed no longer keep running on every later bookmark; Shiny now warns and skips them. To keep the callback, register it from a new module session (#2628).
+
+* `App(debug=True)` no longer raises `UnicodeEncodeError` and stops a logged message that holds a character the console can't show, such as an emoji when Windows sends output to a file. The character is printed escaped instead (#2614).
+
+* `playwright.controller.NavPanel.click()` now works when `ui.page_navbar()` or `ui.navset_bar()` has collapsed its tabs behind the toggler button, as happens in windows or iframes narrower than 768px (#2597).
+
+* `shiny create`'s `js-react` package template no longer throws a browser error when its output is empty. (Thanks, @archit15singh!) (#2618) Its `js-output` template no longer throws a browser error when its render function returns `None` (#2629).
 
 ## [1.9.0] - 2026-10-29
 
