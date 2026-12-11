@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * New `session.user_data` keeps per-session state that isn't reactive, such as a user's credentials or a database connection, for helpers and modules that only have a `session`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
 
-### Bug fixes and minor improvements
+### Minor improvements
 
 * Apps load faster: Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves, including those from other packages (such as `shinychat`) and from your app's `static_assets` (#2636).
 
@@ -53,6 +53,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * A malformed message from the browser now closes the session with a clear error, such as `Message 'method' must be a string.`, instead of an unrelated `TypeError` traceback (#2607).
 
+* `playwright.controller.InputCheckboxGroup.expect_selected()`, and similar `expect_*()` methods, expect values in the order they appear on the page. When you give the right values in the wrong order, the error message now says so (#2632).
+
+* `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB (#2614).
+
+* `session.send_custom_message()` and `session.send_input_message()` now accept any mapping as the message, such as a `TypedDict`, which type checkers used to reject, or an `orjson.Fragment`. The new `shiny.types.MappingOrFragment` type names this. Read-only mappings such as `MappingProxyType` can now be sent anywhere in a message to the browser, including inside a custom message or an input update; they used to raise `TypeError`. NumPy booleans, such as the result of `df["x"].any()`, are now sent as `true`/`false` instead of raising `TypeError` (#2654). `session.send_custom_message()` and other messages to the browser also accept `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null`. Large messages are also encoded several times faster (#2614).
+
+* `session.set_message_handler()` now accepts a handler that returns any value, such as a NumPy number or an `orjson.Fragment`, since the response is encoded like other messages to the browser (#2654).
+
+* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key. Reported by @aeonframework (GHSA-74pg-mp2r-j78f).
+
+### Bug fixes
+
 * A `NaN` or infinite number, including a NumPy float, is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error (#2614).
 
 * An output whose value can't be sent to the browser, such as a custom renderer's value holding a `set`, now shows an error in that output (`Can't send the value of output 'tags' to the browser: Object of type set is not JSON serializable`), and the other outputs keep updating. It used to raise a `TypeError` that closed the session. `session.send_custom_message()`, input updates such as `ui.update_numeric()`, and calls such as `ui.notification_show()` and `ui.Progress.set()` raise a `TypeError` that names the message type or input; the last two used to fail silently, so nothing was shown. A `session.set_message_handler()` handler whose return value can't be sent now answers the request with an error instead of closing the session. Integers beyond 64 bits and strings with lone surrogates now count as values that can't be sent; the browser rounds such integers anyway (#2614, #2657).
@@ -61,23 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `App(debug=True)` no longer raises `UnicodeEncodeError` and stops a logged message that holds a character the console can't show, such as an emoji when Windows sends output to a file. The character is printed escaped instead (#2614).
 
-* `playwright.controller.InputCheckboxGroup.expect_selected()`, and similar `expect_*()` methods, expect values in the order they appear on the page. When you give the right values in the wrong order, the error message now says so (#2632).
-
 * `playwright.controller.NavPanel.click()` now works when `ui.page_navbar()` or `ui.navset_bar()` has collapsed its tabs behind the toggler button, as happens in windows or iframes narrower than 768px (#2597).
 
 * `reactive.poll()` and `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642). `reactive.poll()` also now works with an `async` `poll_func` and a custom `equals`; previously every poll failed. (Thanks, @pcbeingused333!) (#2576)
 
-* `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB (#2614).
-
 * `session.bookmark.on_bookmarked()` and other bookmark callbacks on a module session: a callback that replaces a cancelled one no longer runs twice on each bookmark. (Thanks, @archit15singh!) (#2619) Callbacks registered after the module is destroyed no longer keep running on every later bookmark; Shiny now warns and skips them. To keep the callback, register it from a new module session (#2628).
 
-* `session.send_custom_message()` and `session.send_input_message()` now accept any mapping as the message, such as a `TypedDict`, which type checkers used to reject, or an `orjson.Fragment`. The new `shiny.types.MappingOrFragment` type names this. Read-only mappings such as `MappingProxyType` can now be sent anywhere in a message to the browser, including inside a custom message or an input update; they used to raise `TypeError`. NumPy booleans, such as the result of `df["x"].any()`, are now sent as `true`/`false` instead of raising `TypeError` (#2654). `session.send_custom_message()` and other messages to the browser also accept `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null`. A NumPy integer, such as `df["x"].sum()`, no longer fails with `TypeError: Object of type int64 is not JSON serializable`, either here or in an input update like `ui.update_numeric()`. Large messages are also encoded several times faster (#2614).
-
-* `session.set_message_handler()` now accepts a handler that returns any value, such as a NumPy number or an `orjson.Fragment`, since the response is encoded like other messages to the browser (#2654).
+* `session.send_custom_message()` and input updates such as `ui.update_numeric()` no longer fail with `TypeError: Object of type int64 is not JSON serializable` when given a NumPy integer, such as `df["x"].sum()` (#2614).
 
 * `shiny create`'s `js-react` package template no longer throws a browser error when its output is empty. (Thanks, @archit15singh!) (#2618) Its `js-output` template no longer throws a browser error when its render function returns `None` (#2629).
 
-* `ui.input_file()` values now only accept a `datapath` that points to a file the session itself wrote, such as an upload or a file restored from a bookmark. If a custom input sends a list of dicts with a `datapath` key, rename that key. Reported by @aeonframework (GHSA-74pg-mp2r-j78f). Saving a server bookmark no longer changes the current value of a `ui.input_file()`; before, each file's `datapath` was cut down to its bare file name after the save. With `bookmark_store="server"`, restoring a bookmark no longer gives two `ui.input_file()` inputs the same file when their uploads share a file type, such as one `.csv` each; previously the last input's file replaced the others'. (Thanks, @SAMARTHJAISWAL!) (#2615) With `multiple=True`, the progress bar no longer jumps back to 0% each time the next file starts uploading (#2649).
+* `ui.input_file()` values no longer change when a server bookmark is saved; before, each file's `datapath` was cut down to its bare file name after the save. With `bookmark_store="server"`, restoring a bookmark no longer gives two `ui.input_file()` inputs the same file when their uploads share a file type, such as one `.csv` each; previously the last input's file replaced the others'. (Thanks, @SAMARTHJAISWAL!) (#2615) With `multiple=True`, the progress bar no longer jumps back to 0% each time the next file starts uploading (#2649).
 
 * `ui.input_selectize()` no longer errors or replaces its choices with the saved selection when a bookmark is restored; the choices are kept and the selection is restored (#2609).
 
