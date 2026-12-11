@@ -96,6 +96,9 @@ otel = [
     # command works without extra flags (and allows switching between gRPC/HTTP).
     "opentelemetry-distro[otlp]>=0.45b0",
 ]
+profile = [
+    "pyinstrument>=5.0.0;platform_system!='Emscripten'",
+]
 test = [
     "pytest>=6.2.4",
     "pytest-asyncio>=0.17.2",
@@ -143,6 +146,7 @@ test = [
     "pyarrow-stubs",
     "opentelemetry-sdk>=1.24.0",
     "logfire>=4.0.0",
+    "pyinstrument>=5.0.0;platform_system!='Emscripten'",
 ]
 dev = [
     "black>=26.1.0",
@@ -166,6 +170,7 @@ dev = [
     "chatlas>=0.21.1",
     "aiohttp",
     "beautifulsoup4",
+    "pyinstrument>=5.0.0;platform_system!='Emscripten'",
 ]
 doc = [
     "jupyter",

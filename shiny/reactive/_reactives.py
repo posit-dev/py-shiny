@@ -34,6 +34,7 @@ from typing import (
 
 from .. import _utils
 from .._docstring import add_example
+from .._profile import profile_async
 from .._utils import is_async_callable, run_coro_sync
 from .._validation import req
 from ..otel._attributes import SourceRefAttrs, extract_source_ref, get_session_id_attrs
@@ -1133,6 +1134,7 @@ class Effect_:
         self._destroyed: bool = False
         self._ctx: Optional[Context] = None
         self._exec_count: int = 0
+        self._profile_self: bool = True
 
         self._session: Optional[Session]
         # Use `isinstance(x, MISSING_TYPE)`` instead of `x is MISSING` because
@@ -1296,7 +1298,19 @@ class Effect_:
             ):
                 try:
                     with ctx():
-                        await self._fn()
+                        if self._profile_self:
+                            trigger_fn = getattr(
+                                self._session, "_get_profile_trigger", None
+                            )
+                            trigger = trigger_fn() if callable(trigger_fn) else None
+                            async with profile_async(
+                                "effect",
+                                self._otel_label,
+                                trigger=cast("str | None", trigger),
+                            ):
+                                await self._fn()
+                        else:
+                            await self._fn()
 
                         # Yield so that messages can be sent to the client if necessary.
                         # https://github.com/posit-dev/py-shiny/issues/1381

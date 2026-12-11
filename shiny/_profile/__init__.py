@@ -1,0 +1,344 @@
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import os
+import sys
+import tempfile
+import webbrowser
+from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .._hostenv import is_codespaces, is_workbench
+from ._store import ProfileEvent, ProfileEventKind, ProfileStore, format_duration
+from ._web import (
+    PROFILE_ROUTE_PREFIX,
+    InjectProfilerBadgeMiddleware,
+    build_dashboard_html,
+    create_profile_routes,
+)
+
+if TYPE_CHECKING:
+    from pyinstrument import Profiler
+
+PROFILE_ENV_VAR = "SHINY_PROFILE"
+PROFILE_OUTPUT_ENV_VAR = "SHINY_PROFILE_OUTPUT"
+PROFILE_OPEN_ENV_VAR = "SHINY_PROFILE_OPEN"
+PROFILE_INTERVAL_ENV_VAR = "SHINY_PROFILE_INTERVAL"
+PROFILE_APP_NAME_ENV_VAR = "SHINY_PROFILE_APP_NAME"
+
+DEFAULT_PROFILE_INTERVAL = 0.001
+MIN_PYINSTRUMENT_VERSION = "5.0.0"
+
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSY_VALUES = frozenset({"0", "false", "no", "off"})
+
+_profile_store = ProfileStore()
+_enabled_override: bool | None = None
+_finalized: bool = False
+_active_shiny_profiler: contextvars.ContextVar[Profiler | None] = (
+    contextvars.ContextVar("shiny_active_profiler", default=None)
+)
+
+
+def is_profiling_enabled() -> bool:
+    if _enabled_override is not None:
+        return _enabled_override
+    return os.environ.get(PROFILE_ENV_VAR, "").strip().lower() in _TRUTHY_VALUES
+
+
+def set_profiling_enabled(enabled: bool | None) -> None:
+    global _enabled_override
+    _enabled_override = enabled
+
+
+def get_profile_interval() -> float:
+    raw = os.environ.get(PROFILE_INTERVAL_ENV_VAR)
+    if not raw:
+        return DEFAULT_PROFILE_INTERVAL
+    try:
+        val = float(raw)
+        return val if val > 0 else DEFAULT_PROFILE_INTERVAL
+    except ValueError:
+        return DEFAULT_PROFILE_INTERVAL
+
+
+def get_profile_output_path() -> str | None:
+    val = os.environ.get(PROFILE_OUTPUT_ENV_VAR, "").strip()
+    return val or None
+
+
+def should_open_profile_on_exit() -> bool:
+    raw = os.environ.get(PROFILE_OPEN_ENV_VAR, "").strip().lower()
+    if raw in _FALSY_VALUES:
+        return False
+    if raw in _TRUTHY_VALUES:
+        return True
+    return True
+
+
+def require_pyinstrument() -> None:
+    try:
+        import pyinstrument
+    except ImportError as exc:
+        raise ImportError(
+            "Profiling requires the `pyinstrument` package (>= 5.0.0). "
+            'Install it with `pip install "shiny[profile]"` or '
+            "`pip install pyinstrument`."
+        ) from exc
+
+    from packaging.version import parse
+
+    installed = getattr(pyinstrument, "__version__", "0.0.0")
+    if parse(installed) < parse(MIN_PYINSTRUMENT_VERSION):
+        raise ImportError(
+            f"Profiling requires `pyinstrument>={MIN_PYINSTRUMENT_VERSION}`, "
+            f"but version {installed} is installed. "
+            'Upgrade with `pip install --upgrade "shiny[profile]"`.'
+        )
+
+
+def get_profiler_store() -> ProfileStore:
+    app_name = os.environ.get(PROFILE_APP_NAME_ENV_VAR, "").strip()
+    if app_name and not _profile_store.app_name:
+        _profile_store.app_name = app_name
+    return _profile_store
+
+
+def reset_profiler_store() -> None:
+    global _finalized
+    _profile_store.clear()
+    _profile_store.resume()
+    _profile_store.app_name = ""
+    _finalized = False
+
+
+class _ProfilerHandle:
+    __slots__ = ("profiler", "shiny_token", "stale_token")
+
+    def __init__(
+        self,
+        profiler: Profiler,
+        shiny_token: contextvars.Token[Profiler | None],
+        stale_token: contextvars.Token[Any] | None,
+    ) -> None:
+        self.profiler = profiler
+        self.shiny_token = shiny_token
+        self.stale_token = stale_token
+
+
+def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
+    if not is_profiling_enabled() or _profile_store.is_paused:
+        return None
+    active_parent = _active_shiny_profiler.get()
+    if active_parent is not None and active_parent.is_running:
+        return None
+
+    try:
+        from pyinstrument import Profiler
+        from pyinstrument.stack_sampler import (
+            active_profiler_context_var,
+            get_stack_sampler,
+        )
+    except ImportError:
+        return None
+
+    stale_token: contextvars.Token[Any] | None = None
+    existing_target = active_profiler_context_var.get()
+    if existing_target is not None:
+        sampler = get_stack_sampler()
+        is_live = any(sub.target == existing_target for sub in sampler.subscribers)
+        if is_live:
+            return None
+        stale_token = active_profiler_context_var.set(None)
+
+    profiler = Profiler(interval=get_profile_interval(), async_mode="enabled")
+    try:
+        profiler.start(target_description=target_description)
+    except RuntimeError:
+        if stale_token is not None:
+            active_profiler_context_var.reset(stale_token)
+        return None
+
+    shiny_token = _active_shiny_profiler.set(profiler)
+    return _ProfilerHandle(
+        profiler=profiler, shiny_token=shiny_token, stale_token=stale_token
+    )
+
+
+def _finish_profiler(
+    handle: _ProfilerHandle,
+    *,
+    kind: ProfileEventKind,
+    label: str,
+    trigger: str | None = None,
+) -> ProfileEvent | None:
+    session = None
+    try:
+        session = handle.profiler.stop()
+    except RuntimeError:
+        return None
+    finally:
+        _active_shiny_profiler.reset(handle.shiny_token)
+        if handle.stale_token is not None:
+            from pyinstrument.stack_sampler import active_profiler_context_var
+
+            active_profiler_context_var.reset(handle.stale_token)
+
+    return get_profiler_store().record(
+        kind=kind, label=label, session=session, trigger=trigger
+    )
+
+
+@contextlib.contextmanager
+def profile_sync(
+    kind: ProfileEventKind,
+    label: str,
+    *,
+    trigger: str | None = None,
+) -> Generator[None, None, None]:
+    if not is_profiling_enabled():
+        yield
+        return
+
+    handle = _try_start_profiler(label)
+    if handle is None:
+        yield
+        return
+
+    try:
+        yield
+    finally:
+        _finish_profiler(handle, kind=kind, label=label, trigger=trigger)
+
+
+@contextlib.asynccontextmanager
+async def profile_async(
+    kind: ProfileEventKind,
+    label: str,
+    *,
+    trigger: str | None = None,
+) -> AsyncGenerator[None, None]:
+    if not is_profiling_enabled():
+        yield
+        return
+
+    handle = _try_start_profiler(label)
+    if handle is None:
+        yield
+        return
+
+    try:
+        yield
+    finally:
+        _finish_profiler(handle, kind=kind, label=label, trigger=trigger)
+
+
+def write_profile_report(
+    output_path: str | Path | None = None,
+    *,
+    app_name: str = "",
+) -> Path:
+    store = get_profiler_store()
+    html_content = build_dashboard_html(
+        store,
+        standalone=True,
+        app_name=app_name or store.app_name,
+    )
+
+    if output_path is not None:
+        path = Path(output_path).expanduser().resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(html_content, encoding="utf-8")
+        return path
+
+    report_dir = Path(tempfile.mkdtemp(prefix="shiny-profile-"))
+    report_path = report_dir / "shiny-profile.html"
+    report_path.write_text(html_content, encoding="utf-8")
+    return report_path
+
+
+def finalize_profile_on_exit(
+    *,
+    output_path: str | Path | None = None,
+    open_browser: bool | None = None,
+    app_name: str = "",
+) -> Path | None:
+    global _finalized
+    if _finalized or not is_profiling_enabled():
+        return None
+    _finalized = True
+
+    store = get_profiler_store()
+    resolved_output = (
+        output_path if output_path is not None else get_profile_output_path()
+    )
+
+    if not store.events() and resolved_output is None:
+        print(
+            "\nShiny Profiler: no app activity was recorded during this run.",
+            file=sys.stderr,
+        )
+        return None
+
+    report_path = write_profile_report(
+        resolved_output,
+        app_name=app_name or store.app_name,
+    )
+    print(
+        store.format_terminal_summary(report_path=report_path),
+        file=sys.stderr,
+    )
+
+    should_open = (
+        should_open_profile_on_exit() if open_browser is None else open_browser
+    )
+    if should_open and not is_workbench() and not is_codespaces():
+        webbrowser.open(report_path.as_uri(), new=2)
+
+    return report_path
+
+
+def format_trigger_inputs(data: dict[str, object]) -> str | None:
+    seen: dict[str, None] = {}
+    for raw_key in data.keys():
+        name = raw_key.split(":", 1)[0]
+        if not name.startswith(".clientdata_"):
+            seen[name] = None
+    if not seen:
+        return None
+    keys = list(seen.keys())
+    shown = [f"input.{k}" for k in keys[:4]]
+    suffix = f" (+{len(keys) - 4} more)" if len(keys) > 4 else ""
+    return ", ".join(shown) + suffix
+
+
+__all__ = (
+    "PROFILE_APP_NAME_ENV_VAR",
+    "PROFILE_ENV_VAR",
+    "PROFILE_INTERVAL_ENV_VAR",
+    "PROFILE_OPEN_ENV_VAR",
+    "PROFILE_OUTPUT_ENV_VAR",
+    "PROFILE_ROUTE_PREFIX",
+    "InjectProfilerBadgeMiddleware",
+    "ProfileEvent",
+    "ProfileEventKind",
+    "ProfileStore",
+    "build_dashboard_html",
+    "create_profile_routes",
+    "finalize_profile_on_exit",
+    "format_duration",
+    "format_trigger_inputs",
+    "get_profile_interval",
+    "get_profile_output_path",
+    "get_profiler_store",
+    "is_profiling_enabled",
+    "profile_async",
+    "profile_sync",
+    "require_pyinstrument",
+    "reset_profiler_store",
+    "set_profiling_enabled",
+    "should_open_profile_on_exit",
+    "write_profile_report",
+)

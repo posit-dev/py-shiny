@@ -94,7 +94,8 @@ are built once and never refreshed; `make clean-test` deletes `typings/`.
 
 - Runtime deps include `narwhals>=2.26.0` (data frame abstraction); pandas and
   polars are not runtime deps.
-- `theme` (libsass, brand_yml), `otel` (opentelemetry-sdk/distro).
+- `theme` (libsass, brand_yml), `otel` (opentelemetry-sdk/distro),
+  `profile` (`pyinstrument>=5.0.0`, non-Emscripten).
 - `test`: pytest + plugins (asyncio, playwright, xdist, shard, timeout,
   rerunfailures, cov), syrupy, and many app deps used by examples/tests
   (polars, dask, pyarrow, plotly, seaborn, shinywidgets, logfire, ...).

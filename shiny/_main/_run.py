@@ -21,6 +21,17 @@ import shiny
 
 from .. import _autoreload, _launchbrowser, _utils
 from .._docstring import no_example
+from .._hostenv import get_proxy_url
+from .._profile import (
+    PROFILE_APP_NAME_ENV_VAR,
+    PROFILE_ENV_VAR,
+    PROFILE_OPEN_ENV_VAR,
+    PROFILE_OUTPUT_ENV_VAR,
+    PROFILE_ROUTE_PREFIX,
+    finalize_profile_on_exit,
+    require_pyinstrument,
+    reset_profiler_store,
+)
 from .._uvicorn import (
     ReloadArgs,
     _run_uvicorn,
@@ -170,6 +181,28 @@ any of the following will work:
     help="Dev mode",
     show_default=True,
 )
+@click.option(
+    "--profile",
+    is_flag=True,
+    default=False,
+    help="Profile active app work with pyinstrument. Serves a live flamegraph "
+    f"dashboard at {PROFILE_ROUTE_PREFIX} and saves an HTML report on exit.",
+    show_default=True,
+)
+@click.option(
+    "--profile-output",
+    type=click.Path(dir_okay=False, writable=True),
+    default=None,
+    help="Path to write the standalone HTML profile report on exit. Implies --profile.",
+)
+@click.option(
+    "--profile-open/--no-profile-open",
+    is_flag=True,
+    default=True,
+    help="Open the saved HTML profile report in your browser when the app stops "
+    "(used with --profile).",
+    show_default=True,
+)
 @no_example()
 def run(
     app: str | shiny.App,
@@ -187,27 +220,39 @@ def run(
     factory: bool,
     launch_browser: bool,
     dev_mode: bool,
+    profile: bool,
+    profile_output: Optional[str],
+    profile_open: bool,
     **kwargs: object,
 ) -> None:
     reload_includes_list = reload_includes.split(",")
     reload_excludes_list = reload_excludes.split(",")
-    return run_app(
-        app,
-        host=host,
-        port=port,
-        autoreload_port=autoreload_port,
-        reload=reload,
-        reload_dirs=list(reload_dirs),
-        reload_includes=reload_includes_list,
-        reload_excludes=reload_excludes_list,
-        ws_max_size=ws_max_size,
-        log_level=log_level,
-        app_dir=app_dir,
-        factory=factory,
-        launch_browser=launch_browser,
-        dev_mode=dev_mode,
-        **kwargs,
-    )
+    try:
+        return run_app(
+            app,
+            host=host,
+            port=port,
+            autoreload_port=autoreload_port,
+            reload=reload,
+            reload_dirs=list(reload_dirs),
+            reload_includes=reload_includes_list,
+            reload_excludes=reload_excludes_list,
+            ws_max_size=ws_max_size,
+            log_level=log_level,
+            app_dir=app_dir,
+            factory=factory,
+            launch_browser=launch_browser,
+            dev_mode=dev_mode,
+            profile=profile,
+            profile_output=profile_output,
+            profile_open=profile_open,
+            **kwargs,
+        )
+    except ImportError as exc:
+        if "pyinstrument" in str(exc):
+            print(f"Error: {exc}\n", file=sys.stderr)
+            sys.exit(1)
+        raise
 
 
 def run_app(
@@ -226,6 +271,9 @@ def run_app(
     factory: bool = False,
     launch_browser: bool = False,
     dev_mode: bool = True,
+    profile: bool = False,
+    profile_output: Optional[str | Path] = None,
+    profile_open: bool = True,
     **kwargs: object,
 ) -> None:
     """
@@ -269,6 +317,17 @@ def run_app(
         Treat ``app`` as an application factory, i.e. a () -> <ASGI app> callable.
     launch_browser
         Launch app browser after app starts, using the Python webbrowser module.
+    profile
+        Profile active app work (startup, page loads, session initialization, outputs,
+        reactive effects, downloads, RPCs, and extended tasks) using ``pyinstrument``.
+        Serves a live flamegraph dashboard at ``/__profile`` while the app runs and
+        writes a standalone HTML report on exit. Requires ``pip install "shiny[profile]"``.
+    profile_output
+        Optional file path where the standalone HTML profile report is written on exit.
+        Implies ``profile=True``. When ``None``, a temporary HTML file is created.
+    profile_open
+        Whether to open the saved HTML profile report in your default browser on exit
+        when ``profile=True``.
     **kwargs
         Additional keyword arguments which are passed to ``uvicorn.run``. For more
         information see [Uvicorn documentation](https://www.uvicorn.org/).
@@ -298,6 +357,14 @@ def run_app(
     run_app("myapp:my_app", app_dir="..")
     ```
     """
+
+    if profile_output is not None:
+        profile = True
+
+    if profile:
+        require_pyinstrument()
+
+    app_display_name = app if isinstance(app, str) else "Shiny App"
 
     # If port is 0, randomize
     if port == 0:
@@ -417,23 +484,73 @@ def run_app(
 
     _set_workbench_kwargs(kwargs)
 
-    _run_uvicorn(
-        app,
-        host=host,
-        port=port,
-        ws_max_size=ws_max_size,
-        log_level=log_level,
-        log_config=log_config,
-        app_dir=app_dir,
-        on_started=on_started,
-        factory=factory,
-        lifespan="on",
-        # Don't allow shiny to use uvloop!
-        # https://github.com/posit-dev/py-shiny/issues/1373
-        loop="asyncio",
-        **reload_args,  # pyright: ignore[reportArgumentType]
-        **kwargs,
-    )
+    prev_profile_env: dict[str, str | None] = {}
+    if profile:
+        reset_profiler_store()
+        profile_env_updates: dict[str, str | None] = {
+            PROFILE_ENV_VAR: "1",
+            PROFILE_OPEN_ENV_VAR: "1" if (profile_open and not reload) else "0",
+            PROFILE_APP_NAME_ENV_VAR: app_display_name,
+            PROFILE_OUTPUT_ENV_VAR: (
+                str(Path(profile_output).expanduser().resolve())
+                if profile_output is not None
+                else None
+            ),
+            "SHINY_PROFILE_RELOAD_WORKER": "1" if reload else None,
+        }
+        for key, value in profile_env_updates.items():
+            prev_profile_env[key] = os.environ.get(key)
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+        if isinstance(app, shiny.App):
+            app._ensure_profiler_mounted()
+
+        profile_url = get_proxy_url(f"http://{host}:{port}{PROFILE_ROUTE_PREFIX}")
+        print(
+            f"Profiling enabled (pyinstrument) — live flamegraph at {profile_url}",
+            file=sys.stderr,
+        )
+
+    try:
+        _run_uvicorn(
+            app,
+            host=host,
+            port=port,
+            ws_max_size=ws_max_size,
+            log_level=log_level,
+            log_config=log_config,
+            app_dir=app_dir,
+            on_started=on_started,
+            factory=factory,
+            lifespan="on",
+            # Don't allow shiny to use uvloop!
+            # https://github.com/posit-dev/py-shiny/issues/1373
+            loop="asyncio",
+            **reload_args,  # pyright: ignore[reportArgumentType]
+            **kwargs,
+        )
+    finally:
+        if profile:
+            workers = kwargs.get("workers", 1)
+            is_single_process = not reload and (
+                not isinstance(workers, int) or workers <= 1
+            )
+            try:
+                if is_single_process:
+                    finalize_profile_on_exit(
+                        output_path=profile_output,
+                        open_browser=profile_open,
+                        app_name=app_display_name,
+                    )
+            finally:
+                for key, prev in prev_profile_env.items():
+                    if prev is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = prev
 
 
 def is_file(app: str) -> bool:

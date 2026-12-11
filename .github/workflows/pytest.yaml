@@ -120,7 +120,7 @@ jobs:
           # shinychat) out of the constraints so it cannot conflict with the
           # editable install below.
           uv pip compile --resolution lowest-direct --no-emit-package shiny \
-            --extra theme --extra otel \
+            --extra theme --extra otel --extra profile \
             pyproject.toml -o lowest-constraints.txt
           cat lowest-constraints.txt
 
@@ -148,7 +148,7 @@ jobs:
           EOF
           cat test-tooling.txt
 
-          uv pip install -e ".[theme,otel]" -r test-tooling.txt \
+          uv pip install -e ".[theme,otel,profile]" -r test-tooling.txt \
             --constraint lowest-constraints.txt
 
       - name: Pip list

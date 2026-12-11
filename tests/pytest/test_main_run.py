@@ -49,6 +49,9 @@ def test_run_defaults(captured_run_app: dict[str, Any]) -> None:
     assert captured_run_app["reload_excludes"] == list(_run.RELOAD_EXCLUDES_DEFAULT)
     assert captured_run_app["launch_browser"] is False
     assert captured_run_app["dev_mode"] is True
+    assert captured_run_app["profile"] is False
+    assert captured_run_app["profile_output"] is None
+    assert captured_run_app["profile_open"] is True
 
 
 def test_run_options_are_forwarded(
@@ -75,6 +78,10 @@ def test_run_options_are_forwarded(
             "--factory",
             "--launch-browser",
             "--no-dev-mode",
+            "--profile",
+            "--profile-output",
+            str(tmp_path / "prof.html"),
+            "--no-profile-open",
         ],
     )
 
@@ -91,6 +98,9 @@ def test_run_options_are_forwarded(
     assert captured_run_app["factory"] is True
     assert captured_run_app["launch_browser"] is True
     assert captured_run_app["dev_mode"] is False
+    assert captured_run_app["profile"] is True
+    assert captured_run_app["profile_output"] == str(tmp_path / "prof.html")
+    assert captured_run_app["profile_open"] is False
 
 
 def test_run_rejects_missing_reload_dir(captured_run_app: dict[str, Any]) -> None:
@@ -231,3 +241,65 @@ def test_try_import_module() -> None:
     assert _run.try_import_module("foo/bar.baz") is None
     # Leading '.' makes find_spec throw ImportError
     assert _run.try_import_module(".relative") is None
+
+
+def test_run_profile_missing_pyinstrument_exits_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_require() -> None:
+        raise ImportError(
+            'Profiling requires the `pyinstrument` package (>= 5.0.0). Install it with `pip install "shiny[profile]"`.'
+        )
+
+    monkeypatch.setattr(_run, "require_pyinstrument", fail_require)
+
+    result = CliRunner().invoke(main, ["run", "--profile"])
+
+    assert result.exit_code == 1
+    assert "pyinstrument" in result.output
+    assert "shiny[profile]" in result.output
+
+
+def test_run_app_profile_sets_and_restores_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shiny import App, ui
+    from shiny._profile import (
+        PROFILE_ENV_VAR,
+        PROFILE_OPEN_ENV_VAR,
+        PROFILE_OUTPUT_ENV_VAR,
+    )
+
+    monkeypatch.delenv(PROFILE_ENV_VAR, raising=False)
+    monkeypatch.delenv(PROFILE_OUTPUT_ENV_VAR, raising=False)
+    monkeypatch.delenv(PROFILE_OPEN_ENV_VAR, raising=False)
+
+    seen_env: dict[str, str | None] = {}
+    out_file = tmp_path / "profile.html"
+
+    def fake_run_uvicorn(app: Any, **kwargs: Any) -> None:
+        seen_env["profile"] = os.environ.get(PROFILE_ENV_VAR)
+        seen_env["output"] = os.environ.get(PROFILE_OUTPUT_ENV_VAR)
+        seen_env["open"] = os.environ.get(PROFILE_OPEN_ENV_VAR)
+
+    monkeypatch.setattr(_run, "_run_uvicorn", fake_run_uvicorn)
+
+    app = App(ui.page_fluid("hi"), None)
+    assert app._profiler_mounted is False
+
+    _run.run_app(
+        app,
+        dev_mode=False,
+        profile_output=out_file,
+        profile_open=False,
+    )
+
+    assert seen_env["profile"] == "1"
+    assert seen_env["output"] == str(out_file.resolve())
+    assert seen_env["open"] == "0"
+    assert app._profiler_mounted is True
+    assert out_file.is_file()
+    assert "Shiny Profiler" in out_file.read_text(encoding="utf-8")
+    assert os.environ.get(PROFILE_ENV_VAR) is None
+    assert os.environ.get(PROFILE_OUTPUT_ENV_VAR) is None
+    assert os.environ.get(PROFILE_OPEN_ENV_VAR) is None

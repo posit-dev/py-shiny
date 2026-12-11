@@ -15,6 +15,7 @@ from typing import (
 
 from .. import otel
 from .._docstring import add_example
+from .._profile import profile_async
 from .._typing_extensions import ParamSpec
 from .._utils import is_async_callable
 from .._validation import req
@@ -185,7 +186,8 @@ class ExtendedTask(Generic[P, R]):
             collection_level=self._otel_level,
         ):
             with DenialContext()():
-                return await self._func(*args, **kwargs)
+                async with profile_async("extended_task", self._otel_label):
+                    return await self._func(*args, **kwargs)
 
     def _done_callback(self, task: asyncio.Task[R]) -> None:
         """
