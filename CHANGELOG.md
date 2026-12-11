@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * New `session.user_data` keeps per-session state that isn't reactive, such as a user's credentials or a database connection, for helpers and modules that only have a `session`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
 
-### Minor improvements
+### Improvements
 
 * Apps load faster: Shiny now gzip-compresses the JavaScript, CSS, and other text files it serves, including those from other packages (such as `shinychat`) and from your app's `static_assets` (#2636).
 
