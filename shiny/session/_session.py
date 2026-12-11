@@ -1847,10 +1847,6 @@ class AppSession(Session):
         type: str,
         message: Mapping[str, object] | orjson.Fragment,
     ) -> None:
-        if isinstance(message, Mapping) and not isinstance(message, dict):
-            # The encoders only take `dict`s, e.g. not a `MappingProxyType`. Other
-            # values pass through: shinywidgets sends an already-encoded `str`.
-            message = dict(message)
         await self._send_message({"custom": {type: message}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
@@ -2576,6 +2572,7 @@ def orjson_default(value: object) -> object:
     column names. Named tuples become lists, as `json` sends them. Subclasses of
     `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
     strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
+    Other mappings, such as a `MappingProxyType`, become `dict`s.
     """
     if isinstance(value, numbers.Integral):
         return int(value)
@@ -2589,6 +2586,9 @@ def orjson_default(value: object) -> object:
         if value != value:
             return None
         return value.isoformat()
+    if isinstance(value, Mapping):
+        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
+        return dict(cast("Mapping[object, object]", value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 

@@ -473,11 +473,23 @@ async def test_send_custom_message_accepts_any_mapping():
 
     await sess.send_custom_message("typed", typed)
     await sess.send_custom_message("read_only", read_only)
+    await sess.send_custom_message("nested", {"inner": read_only})
 
     assert [strict_json_loads(text) for text in conn.sent] == [
         {"custom": {"typed": {"id": "a", "n": 1}}},
         {"custom": {"read_only": {"n": 2}}},
+        {"custom": {"nested": {"inner": {"n": 2}}}},
     ]
+
+
+@pytest.mark.asyncio
+async def test_send_message_read_only_mapping_in_an_input_update():
+    text = await sent_text(
+        {"inputMessages": [{"id": "s", "message": MappingProxyType({"value": 1})}]}
+    )
+    assert strict_json_loads(text) == {
+        "inputMessages": [{"id": "s", "message": {"value": 1}}]
+    }
 
 
 @pytest.mark.asyncio
