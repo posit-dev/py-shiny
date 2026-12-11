@@ -141,6 +141,7 @@ def _build_api_payload(
     summary = store.summarize(event_id=event_id)
     events = [ev.to_dict() for ev in store.events()]
     combined_duration = sum(ev["duration"] for ev in events)
+    sources = [sf.to_dict() for sf in store.source_profiles(event_id=event_id)]
     return {
         "app_name": store.app_name or "Shiny App",
         "paused": store.is_paused,
@@ -148,6 +149,7 @@ def _build_api_payload(
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "combined_duration_fmt": format_duration(combined_duration),
         "summary": summary.to_dict(),
+        "source_files": sources,
         "events": events,
     }
 
@@ -166,9 +168,14 @@ def build_dashboard_html(
     embedded_data: dict[str, Any] = {"payload": payload}
     if standalone:
         per_event_summaries: dict[str, Any] = {"combined": payload["summary"]}
+        per_event_sources: dict[str, Any] = {"combined": payload["source_files"]}
         for ev in store.events():
             per_event_summaries[str(ev.id)] = store.summarize(event_id=ev.id).to_dict()
+            per_event_sources[str(ev.id)] = [
+                sf.to_dict() for sf in store.source_profiles(event_id=ev.id)
+            ]
         embedded_data["summaries"] = per_event_summaries
+        embedded_data["sources"] = per_event_sources
 
         extracted = _extract_pyinstrument_template(store)
         if extracted is not None:
@@ -895,6 +902,93 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
   text-align: center;
 }}
 
+.hotspot-jump {{
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-align: start;
+}}
+.hotspot-jump:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
+
+.source-toolbar {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block-end: 10px;
+}}
+
+.source-table {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}}
+
+.source-table td, .source-table th {{
+  padding: 3px 10px;
+  border-block-end: 0;
+  line-height: 1.55;
+}}
+
+.src-ln {{
+  inline-size: 46px;
+  text-align: end;
+  color: var(--muted);
+  user-select: none;
+  border-inline-end: 1px solid var(--border);
+}}
+
+.src-time {{
+  inline-size: 150px;
+  white-space: nowrap;
+  border-inline-end: 1px solid var(--border);
+}}
+
+.src-bar-wrap {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}}
+
+.src-bar {{
+  inline-size: 56px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+  flex-shrink: 0;
+}}
+
+.src-bar > span {{
+  display: block;
+  block-size: 100%;
+  background: var(--hot);
+}}
+
+.src-code {{
+  white-space: pre;
+  tab-size: 4;
+}}
+
+.src-gap td {{
+  color: var(--muted);
+  background: var(--surface-alt);
+  text-align: center;
+  font-size: 11.5px;
+  padding: 4px 10px;
+}}
+
+.src-row-flash {{
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}}
+
 .sr-only {{
   position: absolute;
   inline-size: 1px;
@@ -999,6 +1093,29 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
     </div>
   </section>
 
+  <section class="panel" aria-labelledby="source-heading" id="source-section">
+    <div class="panel-head">
+      <h2 id="source-heading">Source Code Timing</h2>
+      <span class="viewer-note">Per-line time from your app files (click any hotspot location above to jump here)</span>
+    </div>
+    <div class="source-toolbar">
+      <div class="filters" id="source-file-tabs"></div>
+      <button type="button" class="btn" id="btn-source-mode" aria-pressed="false">Show full file</button>
+    </div>
+    <div tabindex="0" role="region" aria-labelledby="source-heading" class="table-wrapper" id="source-wrapper">
+      <table class="source-table">
+        <thead>
+          <tr>
+            <th scope="col" class="num">Line</th>
+            <th scope="col" class="num">Time</th>
+            <th scope="col">Code</th>
+          </tr>
+        </thead>
+        <tbody id="source-body"></tbody>
+      </table>
+    </div>
+  </section>
+
   <section class="panel" aria-labelledby="explorer-heading">
     <div class="panel-head">
       <h2 id="explorer-heading">Activity Timeline &amp; Interactive Flamegraph</h2>
@@ -1054,6 +1171,8 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
     selected: 'combined',
     viewMode: 'timeline',
     kindFilter: 'all',
+    selectedSourceFile: null,
+    showFullSource: false,
     lastEventCount: boot.payload.events.length,
     blobUrl: null
   }};
@@ -1073,6 +1192,13 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
       return boot.summaries[state.selected];
     }}
     return state.payload.summary;
+  }}
+
+  function currentSourceFiles() {{
+    if (boot.payload.standalone && boot.sources && boot.sources[state.selected]) {{
+      return boot.sources[state.selected];
+    }}
+    return state.payload.source_files || [];
   }}
 
   function renderMetrics() {{
@@ -1137,15 +1263,20 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
       tbody.innerHTML = '<tr><td colspan="8" class="empty-note">No sampled hotspots yet. Interact with the app to collect samples.</td></tr>';
       return;
     }}
+    const sourcePaths = new Set(currentSourceFiles().map((sf) => sf.file_path));
     tbody.innerHTML = s.hotspots.map((h) => {{
       const loc = h.line_no ? h.file_path_short + ':' + h.line_no : h.file_path_short;
       const catLabel = h.category === 'await' ? 'Async wait' : (h.category === 'mixed' ? 'Mixed' : 'CPU');
       const scopeBadge = h.is_app_code
         ? '<span class="badge badge-app">App</span>'
         : '<span class="badge badge-lib">Lib</span>';
+      const locCell = (h.line_no && sourcePaths.has(h.file_path))
+        ? '<button type="button" class="hotspot-jump" data-jump-file="' + esc(h.file_path) +
+          '" data-jump-line="' + h.line_no + '" title="Jump to source line">' + esc(loc) + '</button>'
+        : esc(loc);
       return '<tr>' +
         '<th scope="row" class="mono">' + esc(h.function) + ' ' + scopeBadge + '</th>' +
-        '<td class="mono" title="' + esc(h.file_path) + '">' + esc(loc) + '</td>' +
+        '<td class="mono" title="' + esc(h.file_path) + '">' + locCell + '</td>' +
         '<td class="num mono">' + esc(h.total_time_fmt) + '</td>' +
         '<td class="num mono">' + esc(h.self_time_fmt) + '</td>' +
         '<td class="num mono">' + esc(h.await_time_fmt) + '</td>' +
@@ -1289,9 +1420,111 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
     }}
   }}
 
+  function renderSourceCode() {{
+    const files = currentSourceFiles();
+    const tabsEl = $('source-file-tabs');
+    const tbody = $('source-body');
+    const modeBtn = $('btn-source-mode');
+
+    if (!files.length) {{
+      tabsEl.innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="3" class="empty-note">No local app source files sampled in this scope.</td></tr>';
+      if (modeBtn) modeBtn.hidden = true;
+      return;
+    }}
+
+    if (modeBtn) {{
+      modeBtn.hidden = false;
+      modeBtn.textContent = state.showFullSource ? 'Focus hot lines' : 'Show full file';
+      modeBtn.setAttribute('aria-pressed', String(state.showFullSource));
+    }}
+
+    let active = files.find((f) => f.file_path === state.selectedSourceFile);
+    if (!active) {{
+      active = files[0];
+      state.selectedSourceFile = active.file_path;
+    }}
+
+    tabsEl.innerHTML = files.map((f) => {{
+      const pressed = f.file_path === active.file_path;
+      return '<button type="button" class="chip" data-source-file="' + esc(f.file_path) + '"' +
+        ' aria-pressed="' + pressed + '" title="' + esc(f.file_path) + '">' +
+        esc(f.file_path_short) + ' (' + esc(f.total_time_fmt) + ')</button>';
+    }}).join('');
+
+    const lines = active.lines || [];
+    const maxLineTime = active.max_line_time || 0;
+    const useContext = !state.showFullSource && lines.length > 50;
+    let visibleIdx = null;
+    if (useContext) {{
+      visibleIdx = new Set();
+      for (let i = 0; i < lines.length; i++) {{
+        if (lines[i].total_time > 0) {{
+          const lo = Math.max(0, i - 3);
+          const hi = Math.min(lines.length - 1, i + 3);
+          for (let j = lo; j <= hi; j++) visibleIdx.add(j);
+        }}
+      }}
+      if (visibleIdx.size === 0) visibleIdx = null;
+    }}
+
+    const rows = [];
+    let prevShown = -1;
+    for (let i = 0; i < lines.length; i++) {{
+      if (visibleIdx && !visibleIdx.has(i)) continue;
+      if (prevShown !== -1 && i > prevShown + 1) {{
+        const skipped = i - prevShown - 1;
+        rows.push('<tr class="src-gap"><td colspan="3">··· ' + skipped + ' unchanged line(s) ···</td></tr>');
+      }}
+      prevShown = i;
+      const ln = lines[i];
+      const ratio = maxLineTime > 0 ? Math.min(1, ln.total_time / maxLineTime) : 0;
+      const heatAlpha = ratio > 0 ? (0.07 + ratio * 0.22).toFixed(2) : '0';
+      const bgStyle = ratio > 0
+        ? ' style="background:color-mix(in srgb, var(--hot) ' + Math.round(Number(heatAlpha) * 100) + '%, transparent)"'
+        : '';
+      const barPct = Math.round(ratio * 100);
+      const awaitNote = ln.await_time > 0 && ln.await_time >= ln.total_time * 0.5
+        ? ' <span class="badge badge-await">await</span>'
+        : '';
+      const timeCell = ln.total_time > 0
+        ? '<div class="src-bar-wrap"><span>' + esc(ln.total_time_fmt) + '</span>' +
+          '<span class="src-bar"><span style="width:' + barPct + '%"></span></span>' + awaitNote + '</div>'
+        : '';
+      rows.push(
+        '<tr data-src-line="' + ln.line_no + '"' + bgStyle + '>' +
+          '<th scope="row" class="src-ln">' + ln.line_no + '</th>' +
+          '<td class="src-time">' + timeCell + '</td>' +
+          '<td class="src-code">' + esc(ln.code) + '</td>' +
+        '</tr>'
+      );
+    }}
+    if (active.truncated) {{
+      rows.push('<tr class="src-gap"><td colspan="3">File truncated at ' + lines.length + ' lines</td></tr>');
+    }}
+    tbody.innerHTML = rows.join('');
+  }}
+
+  function jumpToSourceLine(filePath, lineNo) {{
+    state.selectedSourceFile = filePath;
+    renderSourceCode();
+    let row = $('source-body').querySelector('tr[data-src-line="' + lineNo + '"]');
+    if (!row && !state.showFullSource) {{
+      state.showFullSource = true;
+      renderSourceCode();
+      row = $('source-body').querySelector('tr[data-src-line="' + lineNo + '"]');
+    }}
+    if (row) {{
+      row.scrollIntoView({{ block: 'center', behavior: 'smooth' }});
+      row.classList.add('src-row-flash');
+      setTimeout(() => row.classList.remove('src-row-flash'), 1600);
+    }}
+  }}
+
   function renderAll(reloadFrame) {{
     renderMetrics();
     renderHotspots();
+    renderSourceCode();
     renderEvents();
     if (reloadFrame) {{
       renderFrame();
@@ -1353,8 +1586,27 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
     const tab = ev.target.closest('.tablist [role="tab"]');
     if (tab) {{
       setViewMode(tab.dataset.view);
+      return;
+    }}
+    const srcTab = ev.target.closest('[data-source-file]');
+    if (srcTab) {{
+      state.selectedSourceFile = srcTab.dataset.sourceFile;
+      renderSourceCode();
+      return;
+    }}
+    const jumpBtn = ev.target.closest('[data-jump-file]');
+    if (jumpBtn) {{
+      jumpToSourceLine(jumpBtn.dataset.jumpFile, jumpBtn.dataset.jumpLine);
     }}
   }});
+
+  const sourceModeBtn = $('btn-source-mode');
+  if (sourceModeBtn) {{
+    sourceModeBtn.addEventListener('click', () => {{
+      state.showFullSource = !state.showFullSource;
+      renderSourceCode();
+    }});
+  }}
 
   const tablist = document.querySelector('.tablist');
   if (tablist) {{

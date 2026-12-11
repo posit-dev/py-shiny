@@ -35,6 +35,8 @@ KIND_LABELS: dict[ProfileEventKind, str] = {
 }
 
 DEFAULT_MAX_EVENTS = 500
+DEFAULT_MAX_SOURCE_FILES = 8
+DEFAULT_MAX_SOURCE_LINES = 2000
 
 _shiny_pkg_prefix: str | None = None
 
@@ -105,6 +107,56 @@ class ProfileEvent:
             "cpu_time": self.cpu_time,
             "cpu_time_fmt": format_duration(self.cpu_time),
             "sample_count": self.sample_count,
+        }
+
+
+@dataclass(frozen=True)
+class SourceLineTiming:
+    line_no: int
+    code: str
+    total_time: float
+    self_time: float
+    await_time: float
+    percent: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "line_no": self.line_no,
+            "code": self.code,
+            "total_time": self.total_time,
+            "total_time_fmt": (
+                format_duration(self.total_time) if self.total_time > 0 else ""
+            ),
+            "self_time": self.self_time,
+            "self_time_fmt": (
+                format_duration(self.self_time) if self.self_time > 0 else ""
+            ),
+            "await_time": self.await_time,
+            "await_time_fmt": (
+                format_duration(self.await_time) if self.await_time > 0 else ""
+            ),
+            "percent": round(self.percent, 1),
+        }
+
+
+@dataclass(frozen=True)
+class SourceFileProfile:
+    file_path: str
+    file_path_short: str
+    total_time: float
+    max_line_time: float
+    truncated: bool
+    lines: list[SourceLineTiming]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "file_path": self.file_path,
+            "file_path_short": self.file_path_short,
+            "total_time": self.total_time,
+            "total_time_fmt": format_duration(self.total_time),
+            "max_line_time": self.max_line_time,
+            "truncated": self.truncated,
+            "lines": [line.to_dict() for line in self.lines],
         }
 
 
@@ -331,6 +383,215 @@ def _event_duration_key(event: ProfileEvent) -> float:
     return event.duration
 
 
+def _source_file_sort_key(item: tuple[str, float]) -> float:
+    return item[1]
+
+
+def _is_user_source_path(
+    file_path: str,
+    sys_prefixes: list[str],
+    shiny_prefix: str,
+    cache: dict[str, bool],
+) -> bool:
+    cached = cache.get(file_path)
+    if cached is not None:
+        return cached
+    if not file_path or file_path.startswith("<"):
+        cache[file_path] = False
+        return False
+    if _path_under_prefix(file_path, shiny_prefix):
+        cache[file_path] = False
+        return False
+    for prefix in sys_prefixes:
+        if _path_under_prefix(file_path, prefix):
+            cache[file_path] = False
+            return False
+    ok = os.path.isfile(file_path)
+    cache[file_path] = ok
+    return ok
+
+
+def extract_source_profiles(
+    session: Session | None,
+    *,
+    max_files: int = DEFAULT_MAX_SOURCE_FILES,
+    max_lines: int = DEFAULT_MAX_SOURCE_LINES,
+) -> list[SourceFileProfile]:
+    if session is None or not session.frame_records:
+        return []
+
+    from pyinstrument.frame import (
+        AWAIT_FRAME_IDENTIFIER,
+        OUT_OF_CONTEXT_FRAME_IDENTIFIER,
+        SELF_TIME_FRAME_IDENTIFIER,
+    )
+    from pyinstrument.frame_info import (
+        ATTRIBUTE_MARKER_LINE_NUMBER,
+        IDENTIFIER_SEP,
+        parse_frame_info,
+    )
+
+    synthetic_ids = frozenset(
+        {
+            AWAIT_FRAME_IDENTIFIER,
+            SELF_TIME_FRAME_IDENTIFIER,
+            OUT_OF_CONTEXT_FRAME_IDENTIFIER,
+        }
+    )
+
+    shiny_prefix = shiny_package_prefix()
+    sys_prefixes = list(session.sys_prefixes)
+    path_ok_cache: dict[str, bool] = {}
+
+    file_totals: dict[str, float] = {}
+    line_totals: dict[str, dict[int, float]] = {}
+    line_self: dict[str, dict[int, float]] = {}
+    line_await: dict[str, dict[int, float]] = {}
+    total_session_time = 0.0
+
+    for call_stack, sample_time in session.frame_records:
+        if sample_time <= 0 or not call_stack:
+            continue
+        total_session_time += sample_time
+
+        seen_files: set[str] = set()
+        seen_lines: set[tuple[str, int]] = set()
+        leaf_is_await = False
+        deepest_app_line: tuple[str, int] | None = None
+        last_real_is_app = False
+
+        for frame_str in call_stack:
+            identifier, attrs = parse_frame_info(frame_str)
+            if identifier in synthetic_ids:
+                if identifier == AWAIT_FRAME_IDENTIFIER:
+                    leaf_is_await = True
+                continue
+
+            parts = identifier.split(IDENTIFIER_SEP, 2)
+            if len(parts) != 3:
+                last_real_is_app = False
+                continue
+
+            _, file_path, def_line_str = parts
+            if not _is_user_source_path(
+                file_path, sys_prefixes, shiny_prefix, path_ok_cache
+            ):
+                last_real_is_app = False
+                continue
+
+            exec_line = 0
+            for attr in attrs:
+                if attr.startswith(ATTRIBUTE_MARKER_LINE_NUMBER):
+                    try:
+                        exec_line = int(attr[1:])
+                    except ValueError:
+                        exec_line = 0
+                    break
+            if exec_line <= 0:
+                try:
+                    exec_line = int(def_line_str)
+                except ValueError:
+                    exec_line = 0
+
+            if exec_line <= 0:
+                last_real_is_app = False
+                continue
+
+            last_real_is_app = True
+            deepest_app_line = (file_path, exec_line)
+
+            if file_path not in seen_files:
+                seen_files.add(file_path)
+                file_totals[file_path] = file_totals.get(file_path, 0.0) + sample_time
+
+            key = (file_path, exec_line)
+            if key not in seen_lines:
+                seen_lines.add(key)
+                per_file = line_totals.get(file_path)
+                if per_file is None:
+                    per_file = {exec_line: sample_time}
+                    line_totals[file_path] = per_file
+                else:
+                    per_file[exec_line] = per_file.get(exec_line, 0.0) + sample_time
+
+        if deepest_app_line is not None:
+            fp, ln = deepest_app_line
+            if leaf_is_await:
+                await_map = line_await.get(fp)
+                if await_map is None:
+                    await_map = {ln: sample_time}
+                    line_await[fp] = await_map
+                else:
+                    await_map[ln] = await_map.get(ln, 0.0) + sample_time
+            elif last_real_is_app:
+                self_map = line_self.get(fp)
+                if self_map is None:
+                    self_map = {ln: sample_time}
+                    line_self[fp] = self_map
+                else:
+                    self_map[ln] = self_map.get(ln, 0.0) + sample_time
+
+    if not file_totals or total_session_time <= 0:
+        return []
+
+    ranked_files = sorted(file_totals.items(), key=_source_file_sort_key, reverse=True)[
+        :max_files
+    ]
+
+    profiles: list[SourceFileProfile] = []
+    for file_path, file_total in ranked_files:
+        try:
+            raw_lines = (
+                Path(file_path)
+                .read_text(encoding="utf-8", errors="replace")
+                .splitlines()
+            )
+        except OSError:
+            continue
+
+        truncated = len(raw_lines) > max_lines
+        visible_lines = raw_lines[:max_lines]
+        totals_map = line_totals.get(file_path, {})
+        self_map = line_self.get(file_path, {})
+        await_map = line_await.get(file_path, {})
+
+        max_line_time = max(totals_map.values(), default=0.0)
+        line_entries: list[SourceLineTiming] = []
+        for idx, code in enumerate(visible_lines, start=1):
+            t_total = totals_map.get(idx, 0.0)
+            t_self = self_map.get(idx, 0.0)
+            t_await = await_map.get(idx, 0.0)
+            pct = (
+                min(100.0, (t_total / total_session_time) * 100.0)
+                if t_total > 0
+                else 0.0
+            )
+            line_entries.append(
+                SourceLineTiming(
+                    line_no=idx,
+                    code=code,
+                    total_time=t_total,
+                    self_time=t_self,
+                    await_time=t_await,
+                    percent=pct,
+                )
+            )
+
+        short_path = session.shorten_path(file_path)
+        profiles.append(
+            SourceFileProfile(
+                file_path=file_path,
+                file_path_short=short_path,
+                total_time=file_total,
+                max_line_time=max_line_time,
+                truncated=truncated,
+                lines=line_entries,
+            )
+        )
+
+    return profiles
+
+
 def analyze_session_frames(
     session: Session | None,
     *,
@@ -458,6 +719,8 @@ class ProfileStore:
         self._combined_dirty = True
         self._summary_cache: ProfileSummary | None = None
         self._summary_dirty = True
+        self._sources_cache: list[SourceFileProfile] | None = None
+        self._sources_dirty = True
         self.app_name: str = ""
 
     @property
@@ -481,6 +744,8 @@ class ProfileStore:
             self._combined_dirty = True
             self._summary_cache = None
             self._summary_dirty = True
+            self._sources_cache = None
+            self._sources_dirty = True
 
     def record(
         self,
@@ -519,6 +784,7 @@ class ProfileStore:
 
             self._combined_dirty = True
             self._summary_dirty = True
+            self._sources_dirty = True
             return event
 
     def events(self) -> list[ProfileEvent]:
@@ -552,6 +818,26 @@ class ProfileStore:
             self._combined_cache = combined
             self._combined_dirty = False
             return combined
+
+    def source_profiles(
+        self, *, event_id: int | None = None
+    ) -> list[SourceFileProfile]:
+        if event_id is not None:
+            event = self.get_event(event_id)
+            if event is None:
+                return []
+            return extract_source_profiles(event.session)
+
+        with self._lock:
+            if not self._sources_dirty and self._sources_cache is not None:
+                return self._sources_cache
+
+        combined = self.combined_session()
+        profiles = extract_source_profiles(combined)
+        with self._lock:
+            self._sources_cache = profiles
+            self._sources_dirty = False
+            return profiles
 
     def summarize(self, *, event_id: int | None = None) -> ProfileSummary:
         if event_id is not None:

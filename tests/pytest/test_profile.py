@@ -470,3 +470,55 @@ async def test_profile_rpc_and_download_handlers(tmp_path: Path) -> None:
     assert ("rpc", "rpc: my_rpc") in labels
     assert ("download", "download: dl_stream") in labels
     assert ("download", "download: dl_file") in labels
+
+
+def test_source_profiles_track_exact_executing_lines(tmp_path: Path) -> None:
+    from shiny._profile._store import extract_source_profiles
+
+    set_profiling_enabled(True)
+    helper_py = tmp_path / "line_timing_helper.py"
+    helper_py.write_text(
+        "def two_loops() -> int:\n"
+        "    fast = sum(range(10))\n"
+        "    slow_a = sum(i * i for i in range(220_000))\n"
+        "    slow_b = sum(i * i for i in range(220_000))\n"
+        "    return fast + slow_a + slow_b\n",
+        encoding="utf-8",
+    )
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        import importlib
+
+        mod = importlib.import_module("line_timing_helper")
+        with profile_sync("effect", "reactive.effect two_loops"):
+            mod.two_loops()
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("line_timing_helper", None)
+
+    store = get_profiler_store()
+    combined = store.combined_session()
+    profiles = extract_source_profiles(combined)
+    assert len(profiles) >= 1
+
+    target = next(
+        (sf for sf in profiles if sf.file_path.endswith("line_timing_helper.py")), None
+    )
+    assert target is not None
+    assert target.total_time > 0
+    hot_lines = {ln.line_no for ln in target.lines if ln.total_time > 0}
+    assert 3 in hot_lines or 4 in hot_lines
+    assert all(not sf.file_path.endswith("_store.py") for sf in profiles)
+
+    app = App(ui.page_fluid("src"), None)
+    client = TestClient(app)
+    api_data = client.get("/__profile/api/summary").json()
+    assert "source_files" in api_data
+    assert any(
+        sf["file_path"].endswith("line_timing_helper.py")
+        for sf in api_data["source_files"]
+    )
+    standalone = build_dashboard_html(store, standalone=True, app_name="src.py")
+    assert "Source Code Timing" in standalone
+    assert "line_timing_helper.py" in standalone
