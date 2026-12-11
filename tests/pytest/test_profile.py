@@ -18,14 +18,17 @@ from shiny._connection import MockConnection
 from shiny._profile import (
     ProfileStore,
     finalize_profile_on_exit,
+    format_bytes,
     format_duration,
     format_trigger_inputs,
     get_profiler_store,
+    is_memory_profiling_enabled,
     is_profiling_enabled,
     profile_async,
     profile_sync,
     require_pyinstrument,
     reset_profiler_store,
+    set_memory_profiling_enabled,
     set_profiling_enabled,
     write_profile_report,
 )
@@ -37,9 +40,11 @@ from shiny._profile._web import build_dashboard_html
 def clean_profiler_state() -> Iterator[None]:
     reset_profiler_store()
     set_profiling_enabled(None)
+    set_memory_profiling_enabled(None)
     yield
     reset_profiler_store()
     set_profiling_enabled(None)
+    set_memory_profiling_enabled(None)
 
 
 def _burn_cpu(iterations: int = 180_000) -> int:
@@ -551,3 +556,52 @@ def test_gc_pauses_tracked_and_callback_cleaned_up() -> None:
     assert summary.total_gc_count >= 1
     assert "GC pauses" in store.format_terminal_summary()
     assert summary.to_dict()["total_gc_count"] >= 1
+
+
+def test_format_bytes() -> None:
+    assert format_bytes(512) == "512 B"
+    assert format_bytes(2048, signed=True) == "+2.0 KB"
+    assert format_bytes(-2 * 1024 * 1024, signed=True) == "-2.0 MB"
+
+
+def test_memory_profiling_tracks_allocations_and_cleans_up_tracemalloc() -> None:
+    import tracemalloc
+
+    set_profiling_enabled(True)
+    set_memory_profiling_enabled(True)
+    assert is_memory_profiling_enabled()
+
+    was_tracing = tracemalloc.is_tracing()
+    retained: list[bytes] = []
+
+    with profile_sync("output", "output: big_table"):
+        retained.append(b"x" * 250_000)
+
+    assert tracemalloc.is_tracing() == was_tracing
+
+    store = get_profiler_store()
+    events = store.events()
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.memory_tracked is True
+    assert ev.mem_delta >= 200_000
+    assert ev.mem_peak >= 200_000
+    assert len(ev.mem_allocations) >= 1
+
+    summary = store.summarize()
+    assert summary.memory_tracked is True
+    assert summary.total_mem_delta >= 200_000
+    assert summary.peak_mem_bytes >= 200_000
+    assert len(summary.memory_allocations) >= 1
+
+    terminal = store.format_terminal_summary()
+    assert "Memory" in terminal
+    assert "Top memory allocations" in terminal
+
+    app = App(ui.page_fluid("mem"), None)
+    api = TestClient(app).get("/__profile/api/summary").json()
+    assert api["summary"]["memory_tracked"] is True
+    assert len(api["summary"]["memory_allocations"]) >= 1
+    standalone = build_dashboard_html(store, standalone=True, app_name="mem.py")
+    assert "Top Memory Allocations" in standalone
+    del retained

@@ -129,12 +129,15 @@ shiny run app.py --profile
 - On exit (`Ctrl+C`), prints a terminal summary, saves a standalone HTML report
   (set an explicit path with `--profile-output report.html`, which implies
   `--profile`), and opens it in the browser (disable with `--no-profile-open`).
+- Add `--profile-memory` (implies `--profile`) to track Python memory
+  allocations via `tracemalloc` and peak RAM per event.
 
 ## Other debugging tools
 
 | Need | Tool |
 |---|---|
 | Profile slow outputs / startup | `shiny run app.py --profile` (live at `/__profile`) |
+| Profile time and memory | `shiny run app.py --profile-memory` |
 | Save profile without opening browser | `shiny run app.py --profile-output prof.html --no-profile-open` |
 | Verbose framework logs | `SHINY_LOG_LEVEL=DEBUG shiny run app.py` |
 | Echo client/server websocket messages | `App(..., debug=True)` |

@@ -3,18 +3,29 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import gc
+import linecache
 import os
 import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import webbrowser
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .._hostenv import is_codespaces, is_workbench
-from ._store import ProfileEvent, ProfileEventKind, ProfileStore, format_duration
+from ._store import (
+    MemoryAllocation,
+    ProfileEvent,
+    ProfileEventKind,
+    ProfileStore,
+    _path_under_prefix,
+    format_bytes,
+    format_duration,
+    shiny_package_prefix,
+)
 from ._web import (
     PROFILE_ROUTE_PREFIX,
     InjectProfilerBadgeMiddleware,
@@ -24,12 +35,14 @@ from ._web import (
 
 if TYPE_CHECKING:
     from pyinstrument import Profiler
+    from pyinstrument.session import Session
 
 PROFILE_ENV_VAR = "SHINY_PROFILE"
 PROFILE_OUTPUT_ENV_VAR = "SHINY_PROFILE_OUTPUT"
 PROFILE_OPEN_ENV_VAR = "SHINY_PROFILE_OPEN"
 PROFILE_INTERVAL_ENV_VAR = "SHINY_PROFILE_INTERVAL"
 PROFILE_APP_NAME_ENV_VAR = "SHINY_PROFILE_APP_NAME"
+PROFILE_MEMORY_ENV_VAR = "SHINY_PROFILE_MEMORY"
 
 DEFAULT_PROFILE_INTERVAL = 0.001
 MIN_PYINSTRUMENT_VERSION = "5.0.0"
@@ -39,6 +52,7 @@ _FALSY_VALUES = frozenset({"0", "false", "no", "off"})
 
 _profile_store = ProfileStore()
 _enabled_override: bool | None = None
+_memory_enabled_override: bool | None = None
 _finalized: bool = False
 _active_shiny_profiler: contextvars.ContextVar[Profiler | None] = (
     contextvars.ContextVar("shiny_active_profiler", default=None)
@@ -49,6 +63,112 @@ _gc_active_count = 0
 _gc_start_stack: list[float] = []
 _gc_total_time = 0.0
 _gc_total_collections = 0
+
+_mem_lock = threading.Lock()
+_mem_active_count = 0
+_mem_started_by_shiny = False
+
+
+def _current_rss_bytes() -> int:
+    try:
+        import resource
+    except ImportError:
+        return 0
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if sys.platform == "darwin":
+        return int(rss)
+    return int(rss) * 1024
+
+
+def _acquire_memory_tracker() -> tuple[int, tracemalloc.Snapshot] | None:
+    global _mem_active_count, _mem_started_by_shiny
+    if not is_memory_profiling_enabled():
+        return None
+    with _mem_lock:
+        if _mem_active_count == 0:
+            if not tracemalloc.is_tracing():
+                tracemalloc.start(1)
+                _mem_started_by_shiny = True
+            else:
+                _mem_started_by_shiny = False
+            tracemalloc.reset_peak()
+        _mem_active_count += 1
+        current, _ = tracemalloc.get_traced_memory()
+        snapshot = tracemalloc.take_snapshot()
+        return (current, snapshot)
+
+
+def _extract_memory_allocations(
+    start_snap: tracemalloc.Snapshot,
+    end_snap: tracemalloc.Snapshot,
+    session: Session,
+    *,
+    max_items: int = 10,
+) -> tuple[MemoryAllocation, ...]:
+    shiny_prefix = shiny_package_prefix()
+    sys_prefixes = list(session.sys_prefixes)
+    diffs = end_snap.compare_to(start_snap, "lineno")
+    entries: list[MemoryAllocation] = []
+
+    for stat in diffs:
+        if stat.size_diff == 0 or not stat.traceback:
+            continue
+        frame = stat.traceback[0]
+        file_path = frame.filename
+        if not file_path:
+            continue
+        is_app = (
+            not file_path.startswith("<")
+            and not _path_under_prefix(file_path, shiny_prefix)
+            and not any(_path_under_prefix(file_path, p) for p in sys_prefixes)
+        )
+        code = linecache.getline(file_path, frame.lineno).strip()
+        entries.append(
+            MemoryAllocation(
+                file_path=file_path,
+                file_path_short=session.shorten_path(file_path),
+                line_no=frame.lineno,
+                size_diff=stat.size_diff,
+                count_diff=stat.count_diff,
+                is_app_code=is_app,
+                code=code,
+            )
+        )
+        if len(entries) >= 80:
+            break
+
+    app_entries = [e for e in entries if e.is_app_code]
+    pool = app_entries if app_entries else entries
+    return tuple(pool[:max_items])
+
+
+def _release_memory_tracker(
+    mem_start: tuple[int, tracemalloc.Snapshot] | None,
+    session: Session | None,
+) -> tuple[bool, int, int, int, tuple[MemoryAllocation, ...]]:
+    global _mem_active_count, _mem_started_by_shiny
+    if mem_start is None:
+        return (False, 0, 0, 0, ())
+
+    start_current, start_snap = mem_start
+    delta = 0
+    peak = 0
+    rss = _current_rss_bytes()
+    allocations: tuple[MemoryAllocation, ...] = ()
+
+    with _mem_lock:
+        if tracemalloc.is_tracing():
+            end_current, peak = tracemalloc.get_traced_memory()
+            delta = end_current - start_current
+            if session is not None:
+                end_snap = tracemalloc.take_snapshot()
+                allocations = _extract_memory_allocations(start_snap, end_snap, session)
+        _mem_active_count = max(0, _mem_active_count - 1)
+        if _mem_active_count == 0 and _mem_started_by_shiny:
+            tracemalloc.stop()
+            _mem_started_by_shiny = False
+
+    return (True, delta, peak, rss, allocations)
 
 
 def _gc_callback(phase: str, _info: dict[str, int]) -> None:
@@ -93,6 +213,17 @@ def is_profiling_enabled() -> bool:
 def set_profiling_enabled(enabled: bool | None) -> None:
     global _enabled_override
     _enabled_override = enabled
+
+
+def is_memory_profiling_enabled() -> bool:
+    if _memory_enabled_override is not None:
+        return _memory_enabled_override
+    return os.environ.get(PROFILE_MEMORY_ENV_VAR, "").strip().lower() in _TRUTHY_VALUES
+
+
+def set_memory_profiling_enabled(enabled: bool | None) -> None:
+    global _memory_enabled_override
+    _memory_enabled_override = enabled
 
 
 def get_profile_interval() -> float:
@@ -163,6 +294,7 @@ class _ProfilerHandle:
         "stale_token",
         "gc_start_time",
         "gc_start_count",
+        "mem_start",
     )
 
     def __init__(
@@ -172,12 +304,14 @@ class _ProfilerHandle:
         stale_token: contextvars.Token[Any] | None,
         gc_start_time: float,
         gc_start_count: int,
+        mem_start: tuple[int, tracemalloc.Snapshot] | None,
     ) -> None:
         self.profiler = profiler
         self.shiny_token = shiny_token
         self.stale_token = stale_token
         self.gc_start_time = gc_start_time
         self.gc_start_count = gc_start_count
+        self.mem_start = mem_start
 
 
 def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
@@ -214,6 +348,7 @@ def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
         return None
 
     gc_start_time, gc_start_count = _acquire_gc_tracker()
+    mem_start = _acquire_memory_tracker()
     shiny_token = _active_shiny_profiler.set(profiler)
     return _ProfilerHandle(
         profiler=profiler,
@@ -221,6 +356,7 @@ def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
         stale_token=stale_token,
         gc_start_time=gc_start_time,
         gc_start_count=gc_start_count,
+        mem_start=mem_start,
     )
 
 
@@ -231,9 +367,14 @@ def _finish_profiler(
     label: str,
     trigger: str | None = None,
 ) -> ProfileEvent | None:
-    session = None
+    session: Session | None = None
     gc_time = 0.0
     gc_count = 0
+    memory_tracked = False
+    mem_delta = 0
+    mem_peak = 0
+    rss_bytes = 0
+    mem_allocations: tuple[MemoryAllocation, ...] = ()
     try:
         session = handle.profiler.stop()
     except RuntimeError:
@@ -242,11 +383,17 @@ def _finish_profiler(
         gc_time, gc_count = _release_gc_tracker(
             handle.gc_start_time, handle.gc_start_count
         )
+        memory_tracked, mem_delta, mem_peak, rss_bytes, mem_allocations = (
+            _release_memory_tracker(handle.mem_start, session)
+        )
         _active_shiny_profiler.reset(handle.shiny_token)
         if handle.stale_token is not None:
             from pyinstrument.stack_sampler import active_profiler_context_var
 
             active_profiler_context_var.reset(handle.stale_token)
+
+    if session is None:
+        return None
 
     return get_profiler_store().record(
         kind=kind,
@@ -255,6 +402,11 @@ def _finish_profiler(
         trigger=trigger,
         gc_time=gc_time,
         gc_count=gc_count,
+        memory_tracked=memory_tracked,
+        mem_delta=mem_delta,
+        mem_peak=mem_peak,
+        rss_bytes=rss_bytes,
+        mem_allocations=mem_allocations,
     )
 
 
@@ -385,26 +537,31 @@ __all__ = (
     "PROFILE_APP_NAME_ENV_VAR",
     "PROFILE_ENV_VAR",
     "PROFILE_INTERVAL_ENV_VAR",
+    "PROFILE_MEMORY_ENV_VAR",
     "PROFILE_OPEN_ENV_VAR",
     "PROFILE_OUTPUT_ENV_VAR",
     "PROFILE_ROUTE_PREFIX",
     "InjectProfilerBadgeMiddleware",
+    "MemoryAllocation",
     "ProfileEvent",
     "ProfileEventKind",
     "ProfileStore",
     "build_dashboard_html",
     "create_profile_routes",
     "finalize_profile_on_exit",
+    "format_bytes",
     "format_duration",
     "format_trigger_inputs",
     "get_profile_interval",
     "get_profile_output_path",
     "get_profiler_store",
+    "is_memory_profiling_enabled",
     "is_profiling_enabled",
     "profile_async",
     "profile_sync",
     "require_pyinstrument",
     "reset_profiler_store",
+    "set_memory_profiling_enabled",
     "set_profiling_enabled",
     "should_open_profile_on_exit",
     "write_profile_report",
