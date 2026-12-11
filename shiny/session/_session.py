@@ -1266,7 +1266,7 @@ class AppSession(Session):
                 while True:
                     message: str = await self._conn.receive()
                     if self._debug:
-                        print("RECV: " + message, flush=True)
+                        _print_debug("RECV: " + message)
 
                     try:
                         message_obj = json.loads(
@@ -1488,7 +1488,7 @@ class AppSession(Session):
         async def uploadInit(file_infos: list[FileInfo]) -> dict[str, Jsonifiable]:
             with session_context(self):
                 if self._debug:
-                    print("Upload init: " + str(file_infos), flush=True)
+                    _print_debug("Upload init: " + str(file_infos))
 
                 # TODO: Don't alter message in place?
                 for fi in file_infos:
@@ -1851,13 +1851,9 @@ class AppSession(Session):
     async def _send_message(self, message: dict[str, object]) -> None:
         message_str = encode_message_dict(message)
         if self._debug:
-            print(
+            _print_debug(
                 "SEND: "
-                + re.sub(
-                    "(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str + "\n"
-                ),
-                end="",
-                flush=True,
+                + re.sub("(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str)
             )
         await self._conn.send(message_str)
 
@@ -2591,13 +2587,22 @@ def orjson_default(value: object) -> object:
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
+def _print_debug(text: str) -> None:
+    """
+    Print a `debug=True` log line. Characters the console can't show are escaped
+    (e.g. an emoji is printed as `\\U0001f600` when Windows sends output to a file
+    as cp1252), so logging never raises `UnicodeEncodeError` and stops a message.
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
+
 def decode_fragments(value: object) -> object:
     """
     Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
     the Python objects it encodes, for code that needs to read them (e.g. a data frame's
     rows given to a `snapshot_preprocess()` function).
     """
-    # Only stdlib `json` gets here with a `Fragment`; `orjson` embeds it itself
     if isinstance(value, orjson.Fragment):
         return orjson.loads(orjson.dumps(value))
     if isinstance(value, dict):

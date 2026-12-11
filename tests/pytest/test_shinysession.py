@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import datetime
 import enum
+import io
 import json
 import uuid
 from typing import NamedTuple
@@ -577,3 +578,21 @@ async def test_input_nonexistent_deps():
     await flush()
     assert result is True
     assert o1._exec_count == 2
+
+
+@pytest.mark.asyncio
+async def test_debug_log_escapes_what_the_console_cant_show(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Windows sends output to a file as cp1252, which has no emoji
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", stdout)
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None, debug=True)._create_session(conn)
+
+    await sess._send_message({"custom": {"x": "caf\u00e9 \U0001f600"}})
+
+    (text,) = conn.sent
+    assert json.loads(text) == {"custom": {"x": "caf\u00e9 \U0001f600"}}
+    stdout.seek(0)
+    assert stdout.read() == 'SEND: {"custom":{"x":"caf\u00e9 \\U0001f600"}}\n'
