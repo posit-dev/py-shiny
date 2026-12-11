@@ -338,6 +338,43 @@ Compiled packages (orjson, pydantic) come from Pyodide and only move with a Pyod
 For (2), make sure each listed package still works with the new version; a newer pure-Python
 release of the dependent can be pinned the same way.
 
+### The version picker: five Python shiny minors
+
+The site's picker offers the bundled shiny plus the earlier minors listed in
+`python_releases` in `shiny_versions.json` (hand-edited; see shinylive's
+`memory-bank/pythonPackageVersions.md`, "Adding a release"). Keep five minors in all: when
+the bundle moves to a new minor, add the shinylive release that bundled the previous minor
+(its tag, exact shiny, and the Pyodide and Python versions from its lock) and drop the oldest
+entry. `make all` then copies that release's Pyodide in; check the picker on `make serve`.
+
+### R shiny: a new webR image from r-wasm/shiny
+
+R apps run the shiny in a webR library image from an
+[r-wasm/shiny](https://github.com/r-wasm/shiny) release, chosen by `R_SHINY_VERSION` in
+shinylive's `Makefile`. To move to a new R shiny, do this **before** the shinylive release
+PR, once rstudio/shiny has tagged the release:
+
+- [ ] In r-wasm/shiny (needs write access there), merge the new rstudio/shiny tag into the
+      `webr-safari` branch through a PR. Keep the `Config/Needs/wasm` list in `DESCRIPTION`,
+      and set `Version` to `X.Y.Z.8000`.
+- [ ] Move any new hard dependency that has no webR build to `Suggests` in the fork, if shiny
+      only uses it in code that can't run in webR (shiny 1.16 did this with `watcher`, used
+      only by autoreload). Check the webR repo:
+      `curl -s https://repo.r-wasm.org/bin/emscripten/contrib/4.6/PACKAGES`.
+- [ ] Publish a release `vX.Y.Z.8000` titled `Shiny X.Y.Z.8000` from `webr-safari`. Its
+      `release-file-system-image.yml` workflow builds the image and attaches
+      `library.data.gz` and `library.js.metadata`.
+- [ ] Check the image really has the new shiny: the build log should say
+      `this is package 'shiny' version 'X.Y.Z.8000'`.
+- [ ] Open a shinylive PR that sets `R_SHINY_VERSION = X.Y.Z.8000`, and rebase the release
+      branch on it once merged.
+
+rwasm, which builds the image, always takes shiny from `r-wasm/shiny@webr-safari` (its
+`inst/webr-remotes` list), whatever branch or fork the release comes from. So a test release
+from a fork still builds the old shiny; the image can only be tested after the PR merges.
+The public webR repo (repo.r-wasm.org) also builds shiny from `webr-safari`, so the merge
+reaches `webr::install("shiny")` users at its next rebuild.
+
 ### Local testing and PR
 
 - [ ] Add and/or edit examples to use new features or API
@@ -567,6 +604,13 @@ Repo: `posit-dev/py-shiny-site`
       which is worth saying in the PR body (a skipped security patch especially).
 - [ ] If py-shinylive was released in Phase 7, update its version in `requirements.txt`.
       Note this is an **exact** pin (`shinylive==0.8.11`), not a floor.
+- [ ] Set `shinylive-assets-version` to the Phase 6 shinylive assets version (e.g. `0.11.1`),
+      every release, even when py-shinylive was not released. The Makefile exports it as
+      `SHINYLIVE_ASSETS_VERSION`, so the embedded examples run the shiny these docs describe;
+      without it, py-shinylive picks the newest release in its series, checked at most daily,
+      and a CI cache keyed on an unchanged `requirements.txt` kept the old assets. The CI
+      caches are keyed on this file. The Phase 6 release must have its asset uploaded first,
+      or the download fails.
 - [ ] Create a PR
 - [ ] Use deployment preview to verify:
   - [ ] API docs are correct — especially pages for APIs the release added
