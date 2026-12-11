@@ -1240,6 +1240,30 @@ async def test_message_handler_error_returns_error_response():
 
 
 @pytest.mark.asyncio
+async def test_message_handler_value_that_cant_be_sent_returns_error_response():
+    def server(input: Inputs, output: Outputs, session: Session) -> None:
+        def handler() -> object:
+            return {"ids": {1, 2}}
+
+        session.set_message_handler("h", handler)  # type: ignore[arg-type]
+
+    c = RecordingClient(server)
+    try:
+        c.send({"method": "init", "data": {}})
+        c.send({"method": "h", "tag": 1, "args": []})
+        assert await wait_until(lambda: any("response" in m for m in c.sent))
+        response = next(m["response"] for m in c.sent if "response" in m)
+        assert response == {
+            "tag": 1,
+            "error": "Can't send the response to 'h' to the browser: "
+            "Object of type set is not JSON serializable",
+        }
+        assert not c.session._has_run_session_ended_tasks
+    finally:
+        await c.close()
+
+
+@pytest.mark.asyncio
 async def test_no_output_flush_requests_after_session_ends():
     c = Client(lambda input, output, session: None)
     c.send({"method": "init", "data": {}})

@@ -1,27 +1,36 @@
 """Tests for `shiny.Session`."""
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime
+import decimal
 import enum
 import io
 import json
 import uuid
 from types import MappingProxyType
-from typing import Mapping, NamedTuple, TypedDict
+from typing import Any, AsyncGenerator, Callable, Mapping, NamedTuple, TypedDict, cast
 
 import numpy as np
 import orjson
 import pandas as pd
 import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 
-from shiny import App, Inputs, Outputs, Session, module, ui
+from shiny import App, Inputs, Outputs, Session, module, render, ui
 from shiny._connection import MockConnection
 from shiny._namespaces import ResolvedId
 from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
-from shiny.session._session import SessionWarning
+from shiny.render.renderer import Jsonifiable, Renderer
+from shiny.session import session_context
+from shiny.session._session import OutputErrorMessage
 from shiny.types import SilentException
+
+from .otel_helpers import get_exported_spans, patch_otel_tracing_state
 
 
 def test_stub_session_user_groups():
@@ -226,11 +235,9 @@ async def test_send_message_numpy_bools_are_plain_bools():
 
 
 @pytest.mark.asyncio
-async def test_send_message_numpy_scalar_beside_left_out_value():
-    with pytest.warns(SessionWarning, match=r"Left `custom` out.*64-bit"):
-        text = await sent_text({"values": {"n": np.int64(2)}, "custom": {"x": 2**70}})
-
-    assert strict_json_loads(text) == {"values": {"n": 2}}
+async def test_send_message_int_beyond_64_bits_raises():
+    with pytest.raises(TypeError, match="64-bit"):
+        await sent_text({"values": {"n": np.int64(2)}, "custom": {"x": 2**70}})
 
 
 @pytest.mark.parametrize(
@@ -259,10 +266,8 @@ async def test_send_message_pandas_timestamp(value: object, want: object):
 async def test_send_message_iterable_is_not_listified():
     # Listifying iterables, as Jupyter's encoder does, would send a data frame as just
     # its column names
-    with pytest.warns(SessionWarning, match="Left `custom` out.*DataFrame"):
-        text = await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
-
-    assert strict_json_loads(text) == {}
+    with pytest.raises(TypeError, match="DataFrame"):
+        await sent_text({"custom": {"x": pd.DataFrame({"a": [1], "b": [2]})}})
 
 
 class Point(NamedTuple):
@@ -301,32 +306,128 @@ async def test_send_message_values_orjson_needs_help_with(value: object, want: o
 
 
 @pytest.mark.asyncio
-async def test_send_message_leaves_out_only_the_bad_values():
-    # A bad top-level value must not stop the others (outputs with a data frame's
-    # rows, errors) from being sent
-    with pytest.warns(SessionWarning) as record:
-        text = await sent_text(
-            {
-                "values": {
-                    "df": {"data": orjson.Fragment(b"[[1]]")},
-                    "nan": float("nan"),
-                },
-                "inputMessages": [{"id": "s", "message": {"value": 2**70}}],
-                "custom": {"x": {1}},
-                "errors": {"e": {"message": "boom"}},
-            }
-        )
+async def test_send_message_that_cant_be_encoded_raises_and_sends_nothing():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
 
-    assert [str(w.message) for w in record] == [
-        "Left `inputMessages` out of the message to the browser: "
-        "Integer exceeds 64-bit range",
-        "Left `custom` out of the message to the browser: "
-        "Object of type set is not JSON serializable",
+    with pytest.raises(TypeError, match="set"):
+        await sess._send_message({"inputMessages": [{"id": "s", "message": {1}}]})
+
+    assert conn.sent == []
+
+
+class passthrough(Renderer[object]):
+    """Sends the function's value as-is, as a custom renderer might."""
+
+    async def transform(self, value: object) -> Jsonifiable:
+        return cast(Jsonifiable, value)
+
+
+def good_and_bad_outputs(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.text
+    def good() -> str:
+        return "hi"
+
+    @passthrough
+    def bad() -> object:
+        return {"ids": {1, 2}}
+
+
+BAD_OUTPUT_ERROR = (
+    "Can't send the value of output 'bad' to the browser: "
+    "Object of type set is not JSON serializable"
+)
+
+
+@contextlib.asynccontextmanager
+async def running_session(
+    server: Callable[[Inputs, Outputs, Session], None], *, visible: list[str]
+) -> AsyncGenerator[tuple["RecordingConnection", Session], None]:
+    """Run a session of `server`, with the `visible` outputs shown."""
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), server)._create_session(conn)
+    task = asyncio.create_task(sess._run())
+    data = {f".clientdata_output_{id}_hidden": False for id in visible}
+    conn.cause_receive(json.dumps({"method": "init", "data": data}))
+    try:
+        yield conn, sess
+    finally:
+        conn.cause_disconnect()
+        await asyncio.wait_for(task, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_output_value_that_cant_be_encoded_is_an_output_error():
+    async with running_session(good_and_bad_outputs, visible=["good", "bad"]) as (
+        conn,
+        sess,
+    ):
+        sent = await wait_for_sent(conn, lambda m: "bad" in m.get("errors", {}))
+        (output_message,) = [m for m in sent if "bad" in m.get("errors", {})]
+
+        assert output_message["values"] == {"good": "hi"}
+        assert output_message["errors"]["bad"]["message"] == BAD_OUTPUT_ERROR
+        assert not sess._is_closed()
+
+
+@pytest.mark.asyncio
+async def test_output_value_that_cant_be_encoded_is_recorded_on_its_span(
+    monkeypatch: pytest.MonkeyPatch,
+    otel_tracer_provider: tuple[TracerProvider, InMemorySpanExporter],
+):
+    monkeypatch.setenv("SHINY_OTEL_COLLECT", "all")
+    with patch_otel_tracing_state(tracing_enabled=True):
+        async with running_session(good_and_bad_outputs, visible=["good", "bad"]) as (
+            conn,
+            _,
+        ):
+            await wait_for_sent(conn, lambda m: "bad" in m.get("errors", {}))
+
+    (span,) = [
+        s for s in get_exported_spans(*otel_tracer_provider) if s.name == "output bad"
     ]
-    assert strict_json_loads(text) == {
-        "values": {"df": {"data": [[1]]}, "nan": None},
-        "errors": {"e": {"message": "boom"}},
-    }
+    assert span.status.status_code is StatusCode.ERROR
+    assert [event.name for event in span.events] == ["exception"]
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_that_cant_be_encoded_raises_naming_its_type():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    with pytest.raises(TypeError) as excinfo:
+        await sess.send_custom_message("my-type", {"x": np.array([1, 2])})
+
+    assert str(excinfo.value) == (
+        "Can't send custom message 'my-type' to the browser: "
+        "Object of type ndarray is not JSON serializable"
+    )
+    # orjson's error stays in the traceback
+    assert isinstance(excinfo.value.__cause__, orjson.JSONEncodeError)
+    assert conn.sent == []
+
+
+@pytest.mark.asyncio
+async def test_sync_message_that_cant_be_encoded_raises_at_the_caller():
+    # `ui.Progress` sends with `_send_message_sync()`; a `Decimal` value stays a
+    # `Decimal`, which can't be sent
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    with session_context(sess):
+        progress = ui.Progress()
+        with pytest.raises(TypeError) as excinfo:
+            progress.set(message="Loading", value=decimal.Decimal("0.5"))  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+
+    assert str(excinfo.value) == (
+        "Can't send the 'progress' message to the browser: "
+        "Object of type Decimal is not JSON serializable"
+    )
+    assert [json.loads(text)["progress"]["type"] for text in conn.sent] == ["open"]
+
+    with session_context(sess), pytest.raises(TypeError, match="'notification'"):
+        ui.notification_show("Saved", duration=decimal.Decimal("5"))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -368,6 +469,9 @@ async def test_send_message_numpy_floats_and_named_tuples():
     assert strict_json_loads(text) == {"custom": {"x": [1.5, None, [1, 2]] * 100}}
 
 
+BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
+
+
 @pytest.mark.asyncio
 async def test_queued_outputs_with_resolved_id_keys():
     # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
@@ -376,7 +480,7 @@ async def test_queued_outputs_with_resolved_id_keys():
     sess = App(ui.TagList(), None)._create_session(conn)
     omq = sess._outbound_message_queues
     omq.set_value(ResolvedId("out"), 1)
-    omq.set_error(ResolvedId("bad"), {"message": "boom"})
+    omq.set_error(ResolvedId("bad"), BOOM)
 
     await sess._send_queued_outputs()
 
@@ -384,7 +488,7 @@ async def test_queued_outputs_with_resolved_id_keys():
     assert strict_json_loads(text) == {
         "values": {"out": 1},
         "inputMessages": [],
-        "errors": {"bad": {"message": "boom"}},
+        "errors": {"bad": BOOM},
     }
 
 
@@ -464,6 +568,20 @@ async def test_send_custom_message_embeds_fragment_as_object():
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+@pytest.mark.asyncio
+async def test_input_update_that_cant_be_encoded_raises_naming_the_input():
+    sess = App(ui.TagList(), None)._create_session(MockConnection())
+
+    with session_context(sess), pytest.raises(TypeError) as excinfo:
+        ui.update_numeric("n", value=2**70)
+
+    assert str(excinfo.value) == (
+        "Can't send the update to input 'n' to the browser: "
+        "Integer exceeds 64-bit range"
+    )
+    assert sess._outbound_message_queues.input_messages == []
 
 
 class CountMessage(TypedDict):
@@ -580,6 +698,21 @@ async def sent_text(message: dict[str, object]) -> str:
     await sess._send_message(message)
     (text,) = conn.sent
     return text
+
+
+async def wait_for_sent(
+    conn: "RecordingConnection", cond: Callable[[dict[str, Any]], bool]
+) -> list[dict[str, Any]]:
+    """Wait until `conn` has sent a message meeting `cond`; return all sent so far."""
+
+    async def poll() -> list[dict[str, Any]]:
+        while True:
+            sent = [json.loads(text) for text in conn.sent]
+            if any(cond(m) for m in sent):
+                return sent
+            await asyncio.sleep(0.01)
+
+    return await asyncio.wait_for(poll(), timeout=5)
 
 
 def strict_json_loads(text: str) -> object:
