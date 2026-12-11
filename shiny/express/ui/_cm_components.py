@@ -912,6 +912,13 @@ def navset_card_tab(
     sidebar: Optional[ui.Sidebar] = None,
     header: TagChild = None,
     footer: TagChild = None,
+    full_screen: bool = False,
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> RecallContextManager[NavSetCard]:
     """
     Context manager for a set of nav items as a tabset inside a card container.
@@ -928,6 +935,16 @@ def navset_card_tab(
         ``value``).
     sidebar
         A :class:`shiny.ui.Sidebar` component to display on every :func:`~shiny.ui.nav` page.
+    full_screen
+        Whether the card can expand to fill the viewport.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -942,6 +959,13 @@ def navset_card_tab(
             sidebar=sidebar,
             header=header,
             footer=footer,
+            full_screen=full_screen,
+            height=height,
+            max_height=max_height,
+            min_height=min_height,
+            fill=fill,
+            class_=class_,
+            **kwargs,
         ),
     )
 
@@ -956,6 +980,13 @@ def navset_card_pill(
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
+    full_screen: bool = False,
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> RecallContextManager[NavSetCard]:
     """
     Context manager for a set of nav items as a tabset inside a card container.
@@ -972,6 +1003,16 @@ def navset_card_pill(
         ``value``).
     sidebar
         A :class:`shiny.ui.Sidebar` component to display on every :func:`~shiny.ui.nav` page.
+    full_screen
+        Whether the card can expand to fill the viewport.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -989,6 +1030,13 @@ def navset_card_pill(
             header=header,
             footer=footer,
             placement=placement,
+            full_screen=full_screen,
+            height=height,
+            max_height=max_height,
+            min_height=min_height,
+            fill=fill,
+            class_=class_,
+            **kwargs,
         ),
     )
 
@@ -1003,6 +1051,13 @@ def navset_card_underline(
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
+    full_screen: bool = False,
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> RecallContextManager[NavSetCard]:
     """
     Context manager for a set of nav items as a tabset inside a card container.
@@ -1019,6 +1074,16 @@ def navset_card_underline(
         ``value``).
     sidebar
         A :class:`shiny.ui.Sidebar` component to display on every :func:`~shiny.ui.nav` page.
+    full_screen
+        Whether the card can expand to fill the viewport.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -1036,6 +1101,13 @@ def navset_card_underline(
             header=header,
             footer=footer,
             placement=placement,
+            full_screen=full_screen,
+            height=height,
+            max_height=max_height,
+            min_height=min_height,
+            fill=fill,
+            class_=class_,
+            **kwargs,
         ),
     )
 

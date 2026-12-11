@@ -7,10 +7,11 @@ from playwright.sync_api import expect as playwright_expect
 from typing_extensions import Literal
 
 from ...types import ListOrTuple
-from .._types import PatternOrStr, Timeout
+from .._types import PatternOrStr, StyleValue, Timeout
 from ..expect import expect_to_have_class, expect_to_have_style
 from ..expect._internal import expect_attribute_to_have_value
 from ..expect._internal import expect_class_to_have_value as _expect_class_to_have_value
+from ..expect._internal import expect_style_to_have_value
 from ._base import (
     InitLocator,
     UiWithContainer,
@@ -557,6 +558,11 @@ class _NavsetCardBase(
     _ExpectNavsetTitleM,
     _NavsetBase,
 ):
+    loc_card: Locator
+    """
+    Playwright `Locator` for the outer `.bslib-card` element enclosing the navset.
+    """
+
     def __init__(
         self,
         page: Page,
@@ -566,13 +572,17 @@ class _NavsetCardBase(
         loc_container: InitLocator,
     ) -> None:
         """
-        Shim class to add consistent `.loc_sidebar` definition
+        Shim class to add consistent `.loc_card`, `.loc_sidebar`, and `.loc_title` definitions
         """
         super().__init__(
             page,
             id=id,
             loc_container=loc_container,
             loc=loc,
+        )
+        self.loc_card = self.loc_container.locator(
+            "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), "
+            "' bslib-card ')][1]"
         )
         self.loc_sidebar = self.loc_container.locator("..").locator(
             "+ .bslib-sidebar-layout"
@@ -581,6 +591,61 @@ class _NavsetCardBase(
             self.loc_container.locator("..")
             .locator("> span")
             .locator("xpath=.", has=self.page.locator(f"+ ul#{self.id}"))
+        )
+
+    def expect_height(self, value: StyleValue, *, timeout: Timeout = None) -> None:
+        """
+        Expects the card to have a specific height.
+
+        Parameters
+        ----------
+        value
+            The expected height value.
+        timeout
+            The maximum time to wait for the expectation to pass. Defaults to `None`.
+        """
+        expect_style_to_have_value(self.loc_card, "height", value, timeout=timeout)
+
+    def expect_min_height(self, value: StyleValue, *, timeout: Timeout = None) -> None:
+        """
+        Expects the card to have a specific minimum height.
+
+        Parameters
+        ----------
+        value
+            The expected minimum height value.
+        timeout
+            The maximum time to wait for the expectation to pass. Defaults to `None`.
+        """
+        expect_style_to_have_value(self.loc_card, "min-height", value, timeout=timeout)
+
+    def expect_max_height(self, value: StyleValue, *, timeout: Timeout = None) -> None:
+        """
+        Expects the card to have a specific maximum height.
+
+        Parameters
+        ----------
+        value
+            The expected maximum height value.
+        timeout
+            The maximum time to wait for the expectation to pass. Defaults to `None`.
+        """
+        expect_style_to_have_value(self.loc_card, "max-height", value, timeout=timeout)
+
+    def expect_fill(self, value: bool, *, timeout: Timeout = None) -> None:
+        """
+        Expects the card to be a fillable item or not.
+
+        Parameters
+        ----------
+        value
+            `True` if the card is expected to have the `html-fill-item` class, `False`
+            otherwise.
+        timeout
+            The maximum time to wait for the expectation to pass. Defaults to `None`.
+        """
+        _expect_class_to_have_value(
+            self.loc_card, "html-fill-item", has_class=value, timeout=timeout
         )
 
 

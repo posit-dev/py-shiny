@@ -660,6 +660,12 @@ class NavSetCard(NavSet):
         header: TagChild = None,
         footer: TagChild = None,
         placement: Literal["above", "below"] = "above",
+        height: Optional[CssUnit] = None,
+        max_height: Optional[CssUnit] = None,
+        min_height: Optional[CssUnit] = None,
+        fill: bool = True,
+        class_: Optional[str] = None,
+        attrs: Optional[TagAttrs] = None,
     ) -> None:
         super().__init__(
             *args,
@@ -672,6 +678,12 @@ class NavSetCard(NavSet):
         self.title = title
         self.sidebar = sidebar
         self.full_screen = full_screen
+        self.height = height
+        self.max_height = max_height
+        self.min_height = min_height
+        self.fill = fill
+        self.class_ = class_
+        self.attrs = attrs if attrs is not None else {}
         self.placement = placement
 
     def layout(self, nav: Tag, content: Tag) -> Tag:
@@ -702,7 +714,13 @@ class NavSetCard(NavSet):
             card_header(*nav_items) if self.placement == "above" else None,
             *contents,
             card_footer(*nav_items) if self.placement == "below" else None,
+            self.attrs,
             full_screen=self.full_screen,
+            height=self.height,
+            max_height=self.max_height,
+            min_height=self.min_height,
+            fill=self.fill,
+            class_=self.class_,
         )
 
 
@@ -716,6 +734,12 @@ def navset_card_tab(
     full_screen: bool = False,
     header: TagChild = None,
     footer: TagChild = None,
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> NavSetCard:
     """
     Render nav items as a tabset inside a card container.
@@ -735,6 +759,14 @@ def navset_card_tab(
     full_screen
         If `True`, an icon will appear when hovering over the card body. Clicking the
         icon expands the card to fit viewport size.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -770,6 +802,12 @@ def navset_card_tab(
         header=header,
         footer=footer,
         placement="above",
+        height=height,
+        max_height=max_height,
+        min_height=min_height,
+        fill=fill,
+        class_=class_,
+        attrs=kwargs,
     )
 
 
@@ -784,6 +822,12 @@ def navset_card_pill(
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> NavSetCard:
     """
     Render nav items as a pillset inside a card container.
@@ -803,6 +847,14 @@ def navset_card_pill(
     full_screen
         If `True`, an icon will appear when hovering over the card body. Clicking the
         icon expands the card to fit viewport size.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -840,6 +892,12 @@ def navset_card_pill(
         header=header,
         footer=footer,
         placement=placement,
+        height=height,
+        max_height=max_height,
+        min_height=min_height,
+        fill=fill,
+        class_=class_,
+        attrs=kwargs,
     )
 
 
@@ -854,6 +912,12 @@ def navset_card_underline(
     header: TagChild = None,
     footer: TagChild = None,
     placement: Literal["above", "below"] = "above",
+    height: Optional[CssUnit] = None,
+    max_height: Optional[CssUnit] = None,
+    min_height: Optional[CssUnit] = None,
+    fill: bool = True,
+    class_: Optional[str] = None,
+    **kwargs: TagAttrValue,
 ) -> NavSetCard:
     """
     Render nav items inside a card container. Active/focused navigation links are styled with an underline.
@@ -873,6 +937,14 @@ def navset_card_underline(
     full_screen
         If `True`, an icon will appear when hovering over the card body. Clicking the
         icon expands the card to fit viewport size.
+    height, max_height, min_height
+        Height, maximum height, and minimum height of the card.
+    fill
+        Whether the card can grow to fill its parent container.
+    class_
+        Additional CSS classes for the card.
+    **kwargs
+        Additional HTML attributes for the card.
     header
         UI to display above the selected content.
     footer
@@ -910,6 +982,12 @@ def navset_card_underline(
         header=header,
         footer=footer,
         placement=placement,
+        height=height,
+        max_height=max_height,
+        min_height=min_height,
+        fill=fill,
+        class_=class_,
+        attrs=kwargs,
     )
 
 
