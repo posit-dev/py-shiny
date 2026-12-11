@@ -7,7 +7,8 @@ import enum
 import io
 import json
 import uuid
-from typing import NamedTuple
+from types import MappingProxyType
+from typing import Mapping, NamedTuple, TypedDict
 
 import numpy as np
 import orjson
@@ -214,6 +215,14 @@ async def test_send_message_numpy_scalars_are_plain_numbers():
     )
 
     assert strict_json_loads(text) == {"custom": {"x": [2, 1.5, None]}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_numpy_bools_are_plain_bools():
+    # e.g. `ui.update_checkbox(value=df["x"].any())`
+    text = await sent_text({"custom": {"x": [np.bool_(True), np.bool_(False)]}})
+
+    assert strict_json_loads(text) == {"custom": {"x": [True, False]}}
 
 
 @pytest.mark.asyncio
@@ -455,6 +464,104 @@ async def test_send_custom_message_embeds_fragment_as_object():
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+class CountMessage(TypedDict):
+    id: str
+    n: int
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_accepts_any_mapping():
+    # Pyright checks that a `TypedDict` and a read-only `Mapping` are accepted
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    typed: CountMessage = {"id": "a", "n": 1}
+    read_only: Mapping[str, int] = MappingProxyType({"n": 2})
+
+    await sess.send_custom_message("typed", typed)
+    await sess.send_custom_message("read_only", read_only)
+    await sess.send_custom_message("nested", {"inner": read_only})
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"custom": {"typed": {"id": "a", "n": 1}}},
+        {"custom": {"read_only": {"n": 2}}},
+        {"custom": {"nested": {"inner": {"n": 2}}}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_message_read_only_mapping_in_an_input_update():
+    text = await sent_text(
+        {"inputMessages": [{"id": "s", "message": MappingProxyType({"value": 1})}]}
+    )
+    assert strict_json_loads(text) == {
+        "inputMessages": [{"id": "s", "message": {"value": 1}}]
+    }
+
+
+@pytest.mark.asyncio
+async def test_send_input_message_accepts_any_mapping_or_fragment():
+    # Pyright checks that a `TypedDict` and an `orjson.Fragment` are accepted
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    typed: CountMessage = {"id": "a", "n": 1}
+
+    sess.send_input_message("a", typed)
+    sess.send_input_message("b", orjson.Fragment(b'{"value":2}'))
+    await sess._send_queued_outputs()
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {
+        "values": {},
+        "errors": {},
+        "inputMessages": [
+            {"id": "a", "message": {"id": "a", "n": 1}},
+            {"id": "b", "message": {"value": 2}},
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_set_message_handler_accepts_any_return_type():
+    # Pyright checks that these handlers are accepted; the browser gets their values
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    def numpy_number() -> np.int64:
+        return np.int64(1)
+
+    async def fragment() -> orjson.Fragment:
+        return orjson.Fragment(b"[2]")
+
+    def nothing() -> None:
+        return None
+
+    sess.set_message_handler("numpy_number", numpy_number)
+    sess.set_message_handler("fragment", fragment)
+    sess.set_message_handler("nothing", nothing)
+    for tag, method in enumerate(["numpy_number", "fragment", "nothing"]):
+        await sess._dispatch({"method": method, "args": [], "tag": tag})
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"response": {"tag": 0, "value": 1}},
+        {"response": {"tag": 1, "value": [2]}},
+        {"response": {"tag": 2, "value": None}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_passes_str_through():
+    # shinywidgets encodes its own JSON and sends the `str`; its JavaScript handler
+    # calls `JSON.parse()` on it
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    shinywidgets_message: object = '{"a":1}'
+    await sess.send_custom_message("x", shinywidgets_message)  # type: ignore
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {"custom": {"x": '{"a":1}'}}
 
 
 class RecordingConnection(MockConnection):

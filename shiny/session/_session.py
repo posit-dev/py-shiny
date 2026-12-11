@@ -28,6 +28,7 @@ from typing import (
     Generator,
     Iterable,
     Literal,
+    Mapping,
     Optional,
     Union,
     cast,
@@ -82,6 +83,7 @@ from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
     Jsonifiable,
+    MappingOrFragment,
     SafeException,
     SilentCancelOutputException,
     SilentException,
@@ -250,7 +252,7 @@ class OutBoundMessageQueues:
             self.test_values.pop(id, None)
             self.test_silent.discard(id)
 
-    def add_input_message(self, id: str, message: dict[str, Any]) -> None:
+    def add_input_message(self, id: str, message: MappingOrFragment) -> None:
         self.input_messages.append({"id": id, "message": message})
 
 
@@ -566,7 +568,7 @@ class Session(ABC):
     def _process_ui(self, ui: TagChild) -> RenderedDeps: ...
 
     @abstractmethod
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         """
         Send an input message to the session.
 
@@ -628,7 +630,7 @@ class Session(ABC):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: MappingOrFragment,
     ) -> None:
         """
         Send a message to the client.
@@ -830,7 +832,9 @@ class Session(ABC):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -861,7 +865,10 @@ class Session(ABC):
         handler
             The handler function to be called when the client makes a message for the
             given name.  The handler function should take any number of arguments that
-            are provided by the client and return a JSON-serializable object.
+            are provided by the client and return a JSON-serializable object. To
+            return JSON you've already encoded, wrap it in an ``orjson.Fragment``:
+            it's embedded in the response as-is, and the client's ``makeRequest()``
+            receives the parsed value.
 
             If the value is `None`, then the handler at `name` will be removed.
         _handler_session
@@ -1110,7 +1117,7 @@ class AppSession(Session):
         self._output_flush_again: bool = False
         self._message_handlers: dict[
             str,
-            tuple[Callable[..., Awaitable[Jsonifiable]], Session],
+            tuple[Callable[..., Awaitable[object | orjson.Fragment]], Session],
         ] = {}
         """
         Dictionary of message handlers for the session.
@@ -1818,7 +1825,7 @@ class AppSession(Session):
 
         return payload
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         self._outbound_message_queues.add_input_message(id, message)
         self._request_output_flush()
 
@@ -1844,7 +1851,7 @@ class AppSession(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: MappingOrFragment,
     ) -> None:
         await self._send_message({"custom": {type: message}})
 
@@ -2212,7 +2219,9 @@ class AppSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -2403,7 +2412,7 @@ class SessionProxy(Session):
     def _process_ui(self, ui: TagChild) -> RenderedDeps:
         return self._root_session._process_ui(ui)
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         self._root_session.send_input_message(self.ns(id), message)
 
     def _send_insert_ui(
@@ -2420,7 +2429,7 @@ class SessionProxy(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: MappingOrFragment,
     ) -> None:
         await self._root_session.send_custom_message(type, message)
 
@@ -2449,7 +2458,9 @@ class SessionProxy(Session):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -2571,7 +2582,14 @@ def orjson_default(value: object) -> object:
     column names. Named tuples become lists, as `json` sends them. Subclasses of
     `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
     strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
+    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
+    isn't a number type, becomes `bool`.
     """
+    # Look numpy up rather than import it: it's optional, and a value can only be a
+    # `numpy.bool_` if numpy is already imported
+    numpy = sys.modules.get("numpy")
+    if numpy is not None and isinstance(value, numpy.bool_):
+        return bool(value)
     if isinstance(value, numbers.Integral):
         return int(value)
     if isinstance(value, numbers.Real):
@@ -2584,6 +2602,9 @@ def orjson_default(value: object) -> object:
         if value != value:
             return None
         return value.isoformat()
+    if isinstance(value, Mapping):
+        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
+        return dict(cast("Mapping[object, object]", value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 

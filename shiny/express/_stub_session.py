@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     import orjson
 
     from ..session._session import DownloadHandler, DynamicRouteHandler, RenderedDeps
-    from ..types import Jsonifiable
+    from ..types import MappingOrFragment
     from ._run import AppOpts
 
 all = ("ExpressStubSession",)
@@ -100,7 +100,7 @@ class ExpressStubSession(Session):
     def _process_ui(self, ui: TagChild) -> RenderedDeps:
         return {"deps": [], "html": ""}
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         return
 
     def _send_insert_ui(
@@ -117,7 +117,7 @@ class ExpressStubSession(Session):
     async def send_custom_message(
         self,
         type: str,
-        message: dict[str, object] | orjson.Fragment,
+        message: MappingOrFragment,
     ) -> None:
         return
 
@@ -125,7 +125,9 @@ class ExpressStubSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
