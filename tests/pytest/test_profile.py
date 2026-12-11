@@ -230,6 +230,10 @@ def test_live_dashboard_routes_and_badge_injection() -> None:
     assert root_res.status_code == 200
     assert "data-shiny-profiler-badge" in root_res.text
     assert "__profile" in root_res.text
+    assert "btn-rec" in root_res.text
+    assert "btn-clr" in root_res.text
+    assert "__profile/api/pause" in root_res.text
+    assert "__profile/api/clear" in root_res.text
 
     dash_res = client.get("/__profile")
     assert dash_res.status_code == 200
