@@ -5,6 +5,12 @@ All notable changes to Shiny for Python will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Bug fixes
+
+* `import shiny` no longer emits a `DeprecationWarning` about the `opentelemetry._logs` module when `opentelemetry-api` 1.46.0 or later is installed. Projects whose pytest configuration turns warnings into errors could not run their tests (#2675).
+
 ## [1.10.0] - 2026-12-11
 
 ### Breaking changes
