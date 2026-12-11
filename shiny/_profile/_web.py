@@ -1066,6 +1066,10 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
         <strong>CPU Work vs Async Wait ([await])</strong>
         <p>High CPU? Cache shared computations with <code>@reactive.calc</code> or move heavy tasks to <code>@reactive.extended_task</code>. High <code>[await]</code>? Cache API/DB calls or run them concurrently with <code>asyncio.gather()</code>.</p>
       </div>
+      <div class="guide-item">
+        <strong>Garbage Collection (GC) Pauses</strong>
+        <p>Events with an amber <code>GC</code> pill spent time freeing unused objects. Frequent GC pauses point to large temporary DataFrame copies or objects recreated on every update.</p>
+      </div>
     </div>
   </details>
 
@@ -1204,7 +1208,10 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
   function renderMetrics() {{
     const s = currentSummary();
     $('m-total').textContent = s.total_duration_fmt;
-    $('m-cpu').textContent = 'CPU: ' + s.total_cpu_time_fmt + ' · Excludes idle wait';
+    const gcInfo = s.total_gc_count > 0
+      ? ' · GC: ' + s.total_gc_time_fmt + ' (' + s.total_gc_count + ')'
+      : '';
+    $('m-cpu').textContent = 'CPU: ' + s.total_cpu_time_fmt + gcInfo + ' · Excludes idle wait';
     $('m-count').textContent = String(s.event_count);
     $('m-avg').textContent = 'Avg: ' + s.avg_duration_fmt + ' / event';
     $('m-samples').textContent = String(s.total_samples);
@@ -1345,6 +1352,9 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
       const pct = Math.max(4, Math.round((ev.duration / maxDur) * 100));
       const color = KIND_COLORS[ev.kind] || 'var(--accent)';
       const trig = ev.trigger ? ' · ' + esc(ev.trigger) : '';
+      const gcBadge = ev.gc_count > 0
+        ? ' <span class="badge badge-await">GC ' + esc(ev.gc_time_fmt) + '</span>'
+        : '';
       listHtml.push(
         '<button type="button" class="event-btn" data-select="' + ev.id + '" aria-current="' +
           (String(ev.id) === state.selected) + '">' +
@@ -1354,7 +1364,7 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
           '</div>' +
           '<div class="event-meta">' +
             '<span class="kind-dot" style="background:' + color + '"></span>' +
-            '<span>' + esc(ev.kind_label) + trig + '</span>' +
+            '<span>' + esc(ev.kind_label) + trig + gcBadge + '</span>' +
           '</div>' +
           '<div class="dur-track"><span style="width:' + pct + '%;background:' + color + '"></span></div>' +
         '</button>'
