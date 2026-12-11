@@ -218,7 +218,9 @@ class OutBoundMessageQueues:
         """
         Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
         """
-        self.values[id] = encode_or_raise(value, what=f"the value of output '{id}'")
+        self.values[id] = orjson.Fragment(
+            encode_or_raise(value, what=f"the value of output '{id}'")
+        )
         # remove from self.errors
         if id in self.errors:
             del self.errors[id]
@@ -259,7 +261,9 @@ class OutBoundMessageQueues:
         """
         Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
         """
-        encoded = encode_or_raise(message, what=f"the update to input '{id}'")
+        encoded = orjson.Fragment(
+            encode_or_raise(message, what=f"the update to input '{id}'")
+        )
         self.input_messages.append({"id": id, "message": encoded})
 
 
@@ -1484,6 +1488,11 @@ class AppSession(Session):
             #   non-reactive context
             with session_context(handler_session), isolate():
                 value = await async_func(*message["args"])
+            # Encode here, so a value that can't be sent becomes an error response
+            # instead of closing the session and leaving the request unanswered
+            response = orjson.Fragment(
+                encode_or_raise(value, what=f"the response to '{message['method']}'")
+            )
         except Exception as e:
             # Safe error handling!
             if self.app.sanitize_errors and not isinstance(e, SafeException):
@@ -1492,7 +1501,7 @@ class AppSession(Session):
                 await self._send_error_response(message, str(e))
             return
 
-        await self._send_response(message, value)
+        await self._send_response(message, response)
 
     async def _send_response(self, message: ClientMessageOther, value: object) -> None:
         await self._send_message({"response": {"tag": message["tag"], "value": value}})
@@ -1862,20 +1871,26 @@ class AppSession(Session):
         type: str,
         message: MappingOrFragment,
     ) -> None:
-        encoded = encode_or_raise(message, what=f"custom message '{type}'")
+        encoded = orjson.Fragment(
+            encode_or_raise(message, what=f"custom message '{type}'")
+        )
         await self._send_message({"custom": {type: encoded}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
-        message_str = encode_value(message).decode()
-        if self._debug:
-            _print_debug(
-                "SEND: "
-                + re.sub("(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str)
-            )
-        await self._conn.send(message_str)
+        await self._send_text(encode_message(message))
 
     def _send_message_sync(self, message: dict[str, object]) -> None:
-        _utils.run_coro_hybrid(self._send_message(message))
+        # Encode before the send is scheduled, so a value that can't be sent raises
+        # at the caller (e.g. `ui.notification_show()`) instead of in a future that
+        # nothing reads
+        _utils.run_coro_hybrid(self._send_text(encode_message(message)))
+
+    async def _send_text(self, text: str) -> None:
+        if self._debug:
+            _print_debug(
+                "SEND: " + re.sub("(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", text)
+            )
+        await self._conn.send(text)
 
     def _print_error_message(self, message: str | Exception) -> None:
         print(str(message), file=sys.stderr)
@@ -2542,10 +2557,21 @@ class SessionProxy(Session):
         return wrapper
 
 
-def encode_or_raise(value: object, *, what: str) -> orjson.Fragment:
+def encode_message(message: dict[str, object]) -> str:
+    """
+    JSON-encode a whole message, raising a `TypeError` that names its keys (e.g.
+    "the 'notification' message") if it can't be encoded.
+    """
+    keys = ", ".join(f"'{key}'" for key in message)
+    return encode_or_raise(message, what=f"the {keys} message").decode()
+
+
+def encode_or_raise(value: object, *, what: str) -> bytes:
     """
     `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
-    that names `what` couldn't be sent (e.g. "the value of output 'plot'").
+    that names `what` couldn't be sent (e.g. "the value of output 'plot'"). The
+    `orjson` error is kept as its cause, so the traceback also shows the `default=`
+    hook's own error (e.g. from a value's `isoformat()`).
 
     Encoding where the value is handed over, rather than when the message is sent,
     raises the error in the context that produced the value: an output's error shows
@@ -2553,13 +2579,11 @@ def encode_or_raise(value: object, *, what: str) -> orjson.Fragment:
     the caller.
     """
     try:
-        return orjson.Fragment(encode_value(value))
+        return encode_value(value)
     except orjson.JSONEncodeError as e:
         # `orjson` keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
-        # `from None`: `reason` says it all, and the chained tracebacks would only
-        # point into `orjson`
-        raise TypeError(f"Can't send {what} to the browser: {reason}") from None
+        raise TypeError(f"Can't send {what} to the browser: {reason}") from e
 
 
 def encode_value(value: object) -> bytes:

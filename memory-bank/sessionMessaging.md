@@ -144,9 +144,12 @@ session ids get a 404.
 
 ## Server -> client messages
 
-All of them go through `AppSession._send_message` (async, `encode_value()`,
-logs `SEND:` when `debug=True`) or `_send_message_sync`. `encode_value()` uses
-`orjson` and raises for values it can't encode (see Pitfalls). The sync version uses
+All of them go through `AppSession._send_message` (async) or
+`_send_message_sync`. Both encode with `encode_message()`, which uses `orjson`
+and raises a `TypeError` naming the message's keys for values it can't encode
+(see Pitfalls), then hand the text to `_send_text()` (logs `SEND:` when
+`debug=True`, escaping characters the console can't show). The sync version
+encodes first, so the error is raised at its caller, then uses
 `_utils.run_coro_hybrid`, which runs the send right away up to its first await
 instead of scheduling a task. `SessionProxy` forwards everything to the root;
 only `send_input_message` (`ns(id)`), `set_message_handler`, and `dynamic_route`
@@ -349,18 +352,22 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
   becomes that output's error (other outputs and the session are unaffected)
   and the span records it, and
-  `send_custom_message()` and `add_input_message()` (behind `ui.update_*()`)
-  raise at their caller (so in an Effect they close the session like any
-  other Effect error). `values` and the queued input updates therefore hold
-  `orjson.Fragment`s; `test_values` keeps the raw values for snapshots. Only
-  Shiny's own messages are encoded in `_send_message()`, where a failure
-  raises and closes the session.
+  `send_custom_message()`, `add_input_message()` (behind `ui.update_*()`),
+  and every `_send_message_sync()` caller (notifications, modals, progress,
+  toasts, insert/remove UI) raise at their caller (so in an Effect they close
+  the session like any other Effect error). A `set_message_handler()`
+  handler's return value is encoded inside `_dispatch()`'s `try`, so one that
+  can't be sent becomes an error response to that request. `values` and the
+  queued input updates therefore hold `orjson.Fragment`s; `test_values` keeps
+  the raw values for snapshots. The `TypeError` chains `orjson`'s error as
+  its cause (`orjson` doesn't say where in the value it failed).
   Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
   `decode_fragments()`. Don't hand a `Fragment` to anything but
   `encode_value()` or `orjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
-  large messages or backpressure finish later, and errors end up in the
-  ignored future, not raised at the call site.
+  large messages or backpressure finish later, and send errors end up in the
+  ignored future, not raised at the call site. Encoding errors are the
+  exception: they're raised before the send is scheduled.
 - **Session id is a bearer token.** `/session/{id}/...` routes trust the id
   alone, so never log it or expose it beyond what the protocol already sends.
