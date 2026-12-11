@@ -82,6 +82,48 @@ def format_duration(seconds: float) -> str:
     return f"{seconds:.2f} s"
 
 
+def format_bytes(num_bytes: int, *, signed: bool = False) -> str:
+    sign = ""
+    if signed:
+        if num_bytes > 0:
+            sign = "+"
+        elif num_bytes < 0:
+            sign = "-"
+    elif num_bytes < 0:
+        sign = "-"
+    val = float(abs(num_bytes))
+    if val < 1024:
+        return f"{sign}{int(val)} B"
+    if val < 1024 * 1024:
+        return f"{sign}{val / 1024:.1f} KB"
+    if val < 1024 * 1024 * 1024:
+        return f"{sign}{val / (1024 * 1024):.1f} MB"
+    return f"{sign}{val / (1024 * 1024 * 1024):.2f} GB"
+
+
+@dataclass(frozen=True)
+class MemoryAllocation:
+    file_path: str
+    file_path_short: str
+    line_no: int
+    size_diff: int
+    count_diff: int
+    is_app_code: bool
+    code: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "file_path": self.file_path,
+            "file_path_short": self.file_path_short,
+            "line_no": self.line_no,
+            "size_diff": self.size_diff,
+            "size_diff_fmt": format_bytes(self.size_diff, signed=True),
+            "count_diff": self.count_diff,
+            "is_app_code": self.is_app_code,
+            "code": self.code,
+        }
+
+
 @dataclass(frozen=True)
 class ProfileEvent:
     id: int
@@ -95,6 +137,11 @@ class ProfileEvent:
     trigger: str | None = None
     gc_time: float = 0.0
     gc_count: int = 0
+    memory_tracked: bool = False
+    mem_delta: int = 0
+    mem_peak: int = 0
+    rss_bytes: int = 0
+    mem_allocations: tuple[MemoryAllocation, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -114,6 +161,13 @@ class ProfileEvent:
                 format_duration(self.gc_time) if self.gc_time > 0 else "0 ms"
             ),
             "gc_count": self.gc_count,
+            "memory_tracked": self.memory_tracked,
+            "mem_delta": self.mem_delta,
+            "mem_delta_fmt": format_bytes(self.mem_delta, signed=True),
+            "mem_peak": self.mem_peak,
+            "mem_peak_fmt": format_bytes(self.mem_peak),
+            "rss_bytes": self.rss_bytes,
+            "rss_bytes_fmt": format_bytes(self.rss_bytes),
         }
 
 
@@ -232,6 +286,11 @@ class ProfileSummary:
     takeaway: str
     total_gc_time: float = 0.0
     total_gc_count: int = 0
+    memory_tracked: bool = False
+    total_mem_delta: int = 0
+    peak_mem_bytes: int = 0
+    peak_rss_bytes: int = 0
+    memory_allocations: tuple[MemoryAllocation, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         tracked = self.app_time + self.await_time + self.library_time
@@ -263,6 +322,14 @@ class ProfileSummary:
                 else "0 ms"
             ),
             "total_gc_count": self.total_gc_count,
+            "memory_tracked": self.memory_tracked,
+            "total_mem_delta": self.total_mem_delta,
+            "total_mem_delta_fmt": format_bytes(self.total_mem_delta, signed=True),
+            "peak_mem_bytes": self.peak_mem_bytes,
+            "peak_mem_bytes_fmt": format_bytes(self.peak_mem_bytes),
+            "peak_rss_bytes": self.peak_rss_bytes,
+            "peak_rss_bytes_fmt": format_bytes(self.peak_rss_bytes),
+            "memory_allocations": [a.to_dict() for a in self.memory_allocations],
             "app_time": self.app_time,
             "app_time_fmt": format_duration(self.app_time),
             "app_pct": app_pct,
@@ -410,6 +477,48 @@ def _hotspot_sort_key(item: _HotspotAccumulator) -> tuple[float, float]:
 
 def _event_duration_key(event: ProfileEvent) -> float:
     return event.duration
+
+
+def _mem_alloc_sort_key(item: MemoryAllocation) -> int:
+    return abs(item.size_diff)
+
+
+def _merge_memory_allocations(
+    events: list[ProfileEvent], *, max_items: int = 12
+) -> tuple[MemoryAllocation, ...]:
+    merged_size: dict[tuple[str, int], int] = {}
+    merged_count: dict[tuple[str, int], int] = {}
+    meta: dict[tuple[str, int], MemoryAllocation] = {}
+
+    for ev in events:
+        for alloc in ev.mem_allocations:
+            key = (alloc.file_path, alloc.line_no)
+            merged_size[key] = merged_size.get(key, 0) + alloc.size_diff
+            merged_count[key] = merged_count.get(key, 0) + alloc.count_diff
+            if key not in meta:
+                meta[key] = alloc
+
+    combined: list[MemoryAllocation] = []
+    for key, base in meta.items():
+        size_diff = merged_size[key]
+        if size_diff == 0:
+            continue
+        combined.append(
+            MemoryAllocation(
+                file_path=base.file_path,
+                file_path_short=base.file_path_short,
+                line_no=base.line_no,
+                size_diff=size_diff,
+                count_diff=merged_count[key],
+                is_app_code=base.is_app_code,
+                code=base.code,
+            )
+        )
+
+    app_only = [a for a in combined if a.is_app_code]
+    pool = app_only if app_only else combined
+    pool.sort(key=_mem_alloc_sort_key, reverse=True)
+    return tuple(pool[:max_items])
 
 
 def _source_file_sort_key(item: tuple[str, float]) -> float:
@@ -785,6 +894,11 @@ class ProfileStore:
         trigger: str | None = None,
         gc_time: float = 0.0,
         gc_count: int = 0,
+        memory_tracked: bool = False,
+        mem_delta: int = 0,
+        mem_peak: int = 0,
+        rss_bytes: int = 0,
+        mem_allocations: tuple[MemoryAllocation, ...] = (),
     ) -> ProfileEvent | None:
         prefix = shiny_package_prefix()
         if prefix not in session.sys_prefixes:
@@ -806,6 +920,11 @@ class ProfileStore:
                 trigger=trigger,
                 gc_time=gc_time,
                 gc_count=gc_count,
+                memory_tracked=memory_tracked,
+                mem_delta=mem_delta,
+                mem_peak=mem_peak,
+                rss_bytes=rss_bytes,
+                mem_allocations=mem_allocations,
             )
             self._next_id += 1
             self._events.append(event)
@@ -925,6 +1044,11 @@ class ProfileStore:
                 takeaway=takeaway,
                 total_gc_time=event.gc_time,
                 total_gc_count=event.gc_count,
+                memory_tracked=event.memory_tracked,
+                total_mem_delta=event.mem_delta,
+                peak_mem_bytes=event.mem_peak,
+                peak_rss_bytes=event.rss_bytes,
+                memory_allocations=event.mem_allocations,
             )
 
         with self._lock:
@@ -940,6 +1064,10 @@ class ProfileStore:
         total_samples = 0
         total_gc_time = 0.0
         total_gc_count = 0
+        memory_tracked = False
+        total_mem_delta = 0
+        peak_mem_bytes = 0
+        peak_rss_bytes = 0
         slowest_event: ProfileEvent | None = None
         kind_counts: dict[ProfileEventKind, int] = {}
         kind_durations: dict[ProfileEventKind, float] = {}
@@ -950,6 +1078,13 @@ class ProfileStore:
             total_samples += ev.sample_count
             total_gc_time += ev.gc_time
             total_gc_count += ev.gc_count
+            if ev.memory_tracked:
+                memory_tracked = True
+                total_mem_delta += ev.mem_delta
+                if ev.mem_peak > peak_mem_bytes:
+                    peak_mem_bytes = ev.mem_peak
+                if ev.rss_bytes > peak_rss_bytes:
+                    peak_rss_bytes = ev.rss_bytes
             if slowest_event is None or ev.duration > slowest_event.duration:
                 slowest_event = ev
             kind_counts[ev.kind] = kind_counts.get(ev.kind, 0) + 1
@@ -966,6 +1101,10 @@ class ProfileStore:
                 kind_counts.keys(), key=kind_durations.__getitem__, reverse=True
             )
         ]
+
+        memory_allocations: tuple[MemoryAllocation, ...] = (
+            _merge_memory_allocations(events) if memory_tracked else ()
+        )
 
         takeaway = _build_takeaway(
             event_count=len(events),
@@ -993,6 +1132,11 @@ class ProfileStore:
             takeaway=takeaway,
             total_gc_time=total_gc_time,
             total_gc_count=total_gc_count,
+            memory_tracked=memory_tracked,
+            total_mem_delta=total_mem_delta,
+            peak_mem_bytes=peak_mem_bytes,
+            peak_rss_bytes=peak_rss_bytes,
+            memory_allocations=memory_allocations,
         )
 
         with self._lock:
@@ -1016,6 +1160,18 @@ class ProfileStore:
             lines.append(
                 f"  GC pauses       : {format_duration(summary.total_gc_time)} "
                 f"({summary.total_gc_count} collection(s))"
+            )
+
+        if summary.memory_tracked:
+            rss_part = (
+                f" · Peak RSS: {format_bytes(summary.peak_rss_bytes)}"
+                if summary.peak_rss_bytes > 0
+                else ""
+            )
+            lines.append(
+                f"  Memory          : "
+                f"Delta {format_bytes(summary.total_mem_delta, signed=True)} · "
+                f"Peak traced {format_bytes(summary.peak_mem_bytes)}{rss_part}"
             )
 
         tracked = summary.app_time + summary.await_time + summary.library_time
@@ -1047,6 +1203,19 @@ class ProfileStore:
                 lines.append(
                     f"    {format_duration(h.total_time):>9} ({h.percent:4.1f}%)  "
                     f"{h.function}  [{loc}]"
+                )
+
+        if summary.memory_tracked and summary.memory_allocations:
+            lines.append("")
+            lines.append("  Top memory allocations:")
+            for alloc in summary.memory_allocations[:5]:
+                loc = (
+                    f"{alloc.file_path_short}:{alloc.line_no}"
+                    if alloc.line_no
+                    else alloc.file_path_short
+                )
+                lines.append(
+                    f"    {format_bytes(alloc.size_diff, signed=True):>10}  [{loc}]"
                 )
 
         lines.append("")

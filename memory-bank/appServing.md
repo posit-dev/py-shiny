@@ -159,10 +159,10 @@ startup.
 
 `shiny/_profile/` integrates `pyinstrument>=5.0.0` (optional extra `shiny[profile]`):
 
-- `shiny run --profile` (and `run_app(..., profile=True, profile_output=..., profile_open=...)`)
+- `shiny run --profile` (and `run_app(..., profile=True, profile_output=..., profile_open=..., profile_memory=...)`)
   validates `pyinstrument` via `require_pyinstrument()` and sets `SHINY_PROFILE=1`
-  (plus `SHINY_PROFILE_OUTPUT`, `SHINY_PROFILE_OPEN`, `SHINY_PROFILE_APP_NAME`)
-  around `_run_uvicorn`, restoring prior env vars on exit.
+  (plus `SHINY_PROFILE_MEMORY`, `SHINY_PROFILE_OUTPUT`, `SHINY_PROFILE_OPEN`,
+  `SHINY_PROFILE_APP_NAME`) around `_run_uvicorn`, restoring prior env vars on exit.
 - Only **active app work** is sampled (excluding idle event-loop wait): app module
   loading in `ShinyConfig.load()`, `GET /` in `App._on_root_request_cb`, session
   init in `AppSession._run_impl`, outputs in `Outputs.__call__`, non-output effects

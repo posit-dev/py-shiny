@@ -25,6 +25,7 @@ from .._hostenv import get_proxy_url
 from .._profile import (
     PROFILE_APP_NAME_ENV_VAR,
     PROFILE_ENV_VAR,
+    PROFILE_MEMORY_ENV_VAR,
     PROFILE_OPEN_ENV_VAR,
     PROFILE_OUTPUT_ENV_VAR,
     PROFILE_ROUTE_PREFIX,
@@ -203,6 +204,14 @@ any of the following will work:
     "(used with --profile).",
     show_default=True,
 )
+@click.option(
+    "--profile-memory",
+    is_flag=True,
+    default=False,
+    help="Track Python memory allocations and peak RAM per profiled event. "
+    "Implies --profile.",
+    show_default=True,
+)
 @no_example()
 def run(
     app: str | shiny.App,
@@ -223,6 +232,7 @@ def run(
     profile: bool,
     profile_output: Optional[str],
     profile_open: bool,
+    profile_memory: bool,
     **kwargs: object,
 ) -> None:
     reload_includes_list = reload_includes.split(",")
@@ -246,6 +256,7 @@ def run(
             profile=profile,
             profile_output=profile_output,
             profile_open=profile_open,
+            profile_memory=profile_memory,
             **kwargs,
         )
     except ImportError as exc:
@@ -274,6 +285,7 @@ def run_app(
     profile: bool = False,
     profile_output: Optional[str | Path] = None,
     profile_open: bool = True,
+    profile_memory: bool = False,
     **kwargs: object,
 ) -> None:
     """
@@ -328,6 +340,9 @@ def run_app(
     profile_open
         Whether to open the saved HTML profile report in your default browser on exit
         when ``profile=True``.
+    profile_memory
+        Track Python memory allocations (via ``tracemalloc``) and peak RAM per profiled
+        event. Implies ``profile=True``.
     **kwargs
         Additional keyword arguments which are passed to ``uvicorn.run``. For more
         information see [Uvicorn documentation](https://www.uvicorn.org/).
@@ -358,7 +373,7 @@ def run_app(
     ```
     """
 
-    if profile_output is not None:
+    if profile_output is not None or profile_memory:
         profile = True
 
     if profile:
@@ -489,6 +504,7 @@ def run_app(
         reset_profiler_store()
         profile_env_updates: dict[str, str | None] = {
             PROFILE_ENV_VAR: "1",
+            PROFILE_MEMORY_ENV_VAR: "1" if profile_memory else "0",
             PROFILE_OPEN_ENV_VAR: "1" if (profile_open and not reload) else "0",
             PROFILE_APP_NAME_ENV_VAR: app_display_name,
             PROFILE_OUTPUT_ENV_VAR: (

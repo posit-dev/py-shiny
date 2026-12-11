@@ -1031,6 +1031,11 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
       <div class="card-value" id="m-samples">0</div>
       <div class="card-sub">Powered by pyinstrument</div>
     </div>
+    <div class="card" id="card-memory" hidden>
+      <div class="card-label">Memory Delta</div>
+      <div class="card-value" id="m-mem">0 B</div>
+      <div class="card-sub" id="m-mem-sub">Peak traced: 0 B</div>
+    </div>
   </section>
 
   <section class="panel" aria-labelledby="where-heading">
@@ -1070,6 +1075,10 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
         <strong>Garbage Collection (GC) Pauses</strong>
         <p>Events with an amber <code>GC</code> pill spent time freeing unused objects. Frequent GC pauses point to large temporary DataFrame copies or objects recreated on every update.</p>
       </div>
+      <div class="guide-item">
+        <strong>Memory Allocations (--profile-memory)</strong>
+        <p>Positive deltas mean an event kept new Python objects in memory. Negative deltas mean objects were freed. Watch for growing DataFrames, unclosed plots, or large values stored in <code>reactive.value</code>.</p>
+      </div>
     </div>
   </details>
 
@@ -1093,6 +1102,27 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
           </tr>
         </thead>
         <tbody id="hotspots-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="memory-heading" id="memory-section" hidden>
+    <div class="panel-head">
+      <h2 id="memory-heading">Top Memory Allocations</h2>
+      <span class="viewer-note">Python allocations tracked via tracemalloc (positive = kept, negative = freed)</span>
+    </div>
+    <div tabindex="0" role="region" aria-labelledby="memory-heading" class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Location</th>
+            <th scope="col" class="num">Change</th>
+            <th scope="col" class="num">Objects</th>
+            <th scope="col">Scope</th>
+            <th scope="col">Code</th>
+          </tr>
+        </thead>
+        <tbody id="memory-body"></tbody>
       </table>
     </div>
   </section>
@@ -1215,6 +1245,16 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
     $('m-count').textContent = String(s.event_count);
     $('m-avg').textContent = 'Avg: ' + s.avg_duration_fmt + ' / event';
     $('m-samples').textContent = String(s.total_samples);
+
+    const memCard = $('card-memory');
+    if (memCard) {{
+      memCard.hidden = !s.memory_tracked;
+      if (s.memory_tracked) {{
+        $('m-mem').textContent = s.total_mem_delta_fmt;
+        const rssPart = s.peak_rss_bytes > 0 ? ' · Peak RSS: ' + s.peak_rss_bytes_fmt : '';
+        $('m-mem-sub').textContent = 'Peak traced: ' + s.peak_mem_bytes_fmt + rssPart;
+      }}
+    }}
 
     if (s.slowest_event) {{
       $('m-slowest').textContent = s.slowest_event.duration_fmt;
@@ -1355,6 +1395,9 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
       const gcBadge = ev.gc_count > 0
         ? ' <span class="badge badge-await">GC ' + esc(ev.gc_time_fmt) + '</span>'
         : '';
+      const memBadge = ev.memory_tracked && ev.mem_delta !== 0
+        ? ' <span class="badge badge-mixed">' + esc(ev.mem_delta_fmt) + '</span>'
+        : '';
       listHtml.push(
         '<button type="button" class="event-btn" data-select="' + ev.id + '" aria-current="' +
           (String(ev.id) === state.selected) + '">' +
@@ -1364,7 +1407,7 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
           '</div>' +
           '<div class="event-meta">' +
             '<span class="kind-dot" style="background:' + color + '"></span>' +
-            '<span>' + esc(ev.kind_label) + trig + gcBadge + '</span>' +
+            '<span>' + esc(ev.kind_label) + trig + gcBadge + memBadge + '</span>' +
           '</div>' +
           '<div class="dur-track"><span style="width:' + pct + '%;background:' + color + '"></span></div>' +
         '</button>'
@@ -1428,6 +1471,41 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
         iframe.srcdoc = htmlDoc;
       }}
     }}
+  }}
+
+  function renderMemory() {{
+    const s = currentSummary();
+    const section = $('memory-section');
+    const tbody = $('memory-body');
+    if (!section || !tbody) return;
+    section.hidden = !s.memory_tracked;
+    if (!s.memory_tracked) return;
+
+    const allocs = s.memory_allocations || [];
+    if (!allocs.length) {{
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-note">No net Python memory changes recorded in this scope.</td></tr>';
+      return;
+    }}
+    const sourcePaths = new Set(currentSourceFiles().map((sf) => sf.file_path));
+    tbody.innerHTML = allocs.map((a) => {{
+      const loc = a.line_no ? a.file_path_short + ':' + a.line_no : a.file_path_short;
+      const locCell = (a.line_no && sourcePaths.has(a.file_path))
+        ? '<button type="button" class="hotspot-jump" data-jump-file="' + esc(a.file_path) +
+          '" data-jump-line="' + a.line_no + '" title="Jump to source line">' + esc(loc) + '</button>'
+        : esc(loc);
+      const scopeBadge = a.is_app_code
+        ? '<span class="badge badge-app">App</span>'
+        : '<span class="badge badge-lib">Lib</span>';
+      const deltaClass = a.size_diff > 0 ? 'badge badge-await' : 'badge badge-app';
+      const cntSign = a.count_diff > 0 ? '+' : '';
+      return '<tr>' +
+        '<th scope="row" class="mono" title="' + esc(a.file_path) + '">' + locCell + '</th>' +
+        '<td class="num mono"><span class="' + deltaClass + '">' + esc(a.size_diff_fmt) + '</span></td>' +
+        '<td class="num mono">' + cntSign + a.count_diff + '</td>' +
+        '<td>' + scopeBadge + '</td>' +
+        '<td class="mono">' + esc(a.code) + '</td>' +
+      '</tr>';
+    }}).join('');
   }}
 
   function renderSourceCode() {{
@@ -1534,6 +1612,7 @@ tbody tr:last-child td, tbody tr:last-child th {{ border-block-end: 0; }}
   function renderAll(reloadFrame) {{
     renderMetrics();
     renderHotspots();
+    renderMemory();
     renderSourceCode();
     renderEvents();
     if (reloadFrame) {{

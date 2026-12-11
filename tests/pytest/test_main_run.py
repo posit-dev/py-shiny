@@ -52,6 +52,7 @@ def test_run_defaults(captured_run_app: dict[str, Any]) -> None:
     assert captured_run_app["profile"] is False
     assert captured_run_app["profile_output"] is None
     assert captured_run_app["profile_open"] is True
+    assert captured_run_app["profile_memory"] is False
 
 
 def test_run_options_are_forwarded(
@@ -82,6 +83,7 @@ def test_run_options_are_forwarded(
             "--profile-output",
             str(tmp_path / "prof.html"),
             "--no-profile-open",
+            "--profile-memory",
         ],
     )
 
@@ -101,6 +103,7 @@ def test_run_options_are_forwarded(
     assert captured_run_app["profile"] is True
     assert captured_run_app["profile_output"] == str(tmp_path / "prof.html")
     assert captured_run_app["profile_open"] is False
+    assert captured_run_app["profile_memory"] is True
 
 
 def test_run_rejects_missing_reload_dir(captured_run_app: dict[str, Any]) -> None:
@@ -266,11 +269,13 @@ def test_run_app_profile_sets_and_restores_env(
     from shiny import App, ui
     from shiny._profile import (
         PROFILE_ENV_VAR,
+        PROFILE_MEMORY_ENV_VAR,
         PROFILE_OPEN_ENV_VAR,
         PROFILE_OUTPUT_ENV_VAR,
     )
 
     monkeypatch.delenv(PROFILE_ENV_VAR, raising=False)
+    monkeypatch.delenv(PROFILE_MEMORY_ENV_VAR, raising=False)
     monkeypatch.delenv(PROFILE_OUTPUT_ENV_VAR, raising=False)
     monkeypatch.delenv(PROFILE_OPEN_ENV_VAR, raising=False)
 
@@ -279,6 +284,7 @@ def test_run_app_profile_sets_and_restores_env(
 
     def fake_run_uvicorn(app: Any, **kwargs: Any) -> None:
         seen_env["profile"] = os.environ.get(PROFILE_ENV_VAR)
+        seen_env["memory"] = os.environ.get(PROFILE_MEMORY_ENV_VAR)
         seen_env["output"] = os.environ.get(PROFILE_OUTPUT_ENV_VAR)
         seen_env["open"] = os.environ.get(PROFILE_OPEN_ENV_VAR)
 
@@ -292,14 +298,17 @@ def test_run_app_profile_sets_and_restores_env(
         dev_mode=False,
         profile_output=out_file,
         profile_open=False,
+        profile_memory=True,
     )
 
     assert seen_env["profile"] == "1"
+    assert seen_env["memory"] == "1"
     assert seen_env["output"] == str(out_file.resolve())
     assert seen_env["open"] == "0"
     assert app._profiler_mounted is True
     assert out_file.is_file()
     assert "Shiny Profiler" in out_file.read_text(encoding="utf-8")
     assert os.environ.get(PROFILE_ENV_VAR) is None
+    assert os.environ.get(PROFILE_MEMORY_ENV_VAR) is None
     assert os.environ.get(PROFILE_OUTPUT_ENV_VAR) is None
     assert os.environ.get(PROFILE_OPEN_ENV_VAR) is None
