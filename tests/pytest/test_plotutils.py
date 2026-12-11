@@ -60,3 +60,21 @@ def test_to_float_string_categorical_is_unchanged():
     vals = pd.Series(pd.Categorical(["b", "a", "b"], categories=["b", "a"]))
 
     assert to_float(vals).tolist() == [1, 2, 1]
+
+
+def test_brushed_points_filters_by_explicit_panelvars():
+    df = pd.DataFrame(
+        {
+            "xval": [1.0, 1.0, 1.0, 1.0],
+            "yval": [1.0, 1.0, 1.0, 1.0],
+            "row": ["a", "a", "b", "b"],
+            "col": ["c", "d", "c", "d"],
+        }
+    )
+    brush = _brushinfo(0.0, 2.0, 0.0, 2.0)
+    brush["panelvar1"] = "b"
+    brush["panelvar2"] = "d"
+
+    res = brushed_points(df, brush, panelvar1="row", panelvar2="col")
+
+    assert res.index.tolist() == [3]

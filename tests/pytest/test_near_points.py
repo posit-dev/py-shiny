@@ -61,3 +61,20 @@ class TestNearPointsAddDist:
         # Assert
         assert "dist_" not in res.columns
         assert "dist" not in res.columns
+
+
+def test_filters_by_explicit_panelvars(coordinfo: CoordInfo):
+    df = pd.DataFrame(
+        {
+            "x": [0.0, 0.0, 0.0, 0.0],
+            "y": [0.0, 0.0, 0.0, 0.0],
+            "row": ["a", "a", "b", "b"],
+            "col": ["c", "d", "c", "d"],
+        }
+    )
+    coordinfo["panelvar1"] = "b"
+    coordinfo["panelvar2"] = "d"
+
+    res = near_points(df, coordinfo, panelvar1="row", panelvar2="col")
+
+    assert res.index.tolist() == [3]

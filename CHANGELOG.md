@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny pages now load the minified `shiny.min.js`, which cuts the JavaScript sent on the first visit by about a third. Browser developer tools still show the original source. (Thanks, @rvben!) (#2620)
 
+* `brushed_points()` and `near_points()` now filter rows by the `panelvar1` and `panelvar2` columns when they are passed as arguments. Before, the panel filter only ran when the panel variables were inferred from the brush or click mapping, so passing them returned matching rows from every panel. (#2643)
+
 * The `shiny` package is about 100 files and 1.8 MB smaller, which speeds up deploys to platforms that pay a cost per file (#2635, #2637).
 
 * On Python 3.15 and later, `import shiny` defers imports of `narwhals`, `shinychat`, and the CLI and server dependencies until first use. In a warm-cache benchmark on CPython 3.15.0, `import shiny` took about 140 ms, down from 310 ms (#2564).
