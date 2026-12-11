@@ -105,10 +105,37 @@ before they are written (sync or async functions both work):
 - Outputs: call `.snapshot_preprocess(fn)` on the `@render.*` object
 - File inputs automatically scrub each file's `datapath` to its basename
 
+## Profiling app performance (`--profile`)
+
+Install the optional profiler extra (`pyinstrument >= 5.0.0`):
+
+```bash
+pip install "shiny[profile]"
+```
+
+Run the app with `--profile`:
+
+```bash
+shiny run app.py --profile
+```
+
+- Captures **active app work** (app startup, `GET /` page loads, session init,
+  output renders, reactive effects, downloads, RPCs, and `ExtendedTask`s) while
+  excluding idle event-loop wait time.
+- Serves a live interactive flamegraph, call stack, and plain-English hotspot
+  summary at `/__profile` (reachable via the floating **Profile** badge in the
+  app). Includes pause/resume, clear, standalone HTML download, and Speedscope
+  JSON export.
+- On exit (`Ctrl+C`), prints a terminal summary, saves a standalone HTML report
+  (set an explicit path with `--profile-output report.html`, which implies
+  `--profile`), and opens it in the browser (disable with `--no-profile-open`).
+
 ## Other debugging tools
 
 | Need | Tool |
 |---|---|
+| Profile slow outputs / startup | `shiny run app.py --profile` (live at `/__profile`) |
+| Save profile without opening browser | `shiny run app.py --profile-output prof.html --no-profile-open` |
 | Verbose framework logs | `SHINY_LOG_LEVEL=DEBUG shiny run app.py` |
 | Echo client/server websocket messages | `App(..., debug=True)` |
 | Auto-reload during development | `shiny run app.py --reload --launch-browser` |

@@ -16,6 +16,7 @@ entry points. Session internals and UI rendering live in
 
 | Route | Handler | Purpose |
 |---|---|---|
+| `/__profile` (+ `/api/*`, `/render`, `/download`, `/speedscope`, only when profiling is on) | `shiny/_profile/_web.py` | live `pyinstrument` flamegraph/call-stack dashboard and exports |
 | `/__shared` (mount, only when autoreload is on) | `StaticFiles(shiny/www/shared)` | serves `shiny-autoreload.js` |
 | `/websocket/` | `App._on_connect_cb` | one `AppSession` per connection (`_create_session`, id = `secrets.token_hex(32)`) |
 | `GET /` | `App._on_root_request_cb` | renders the page; callable UIs run per request inside `restore_context(...)` for bookmarking |
@@ -36,6 +37,7 @@ Session actions (`AppSession._handle_request_impl` in
 Other `App` pieces:
 
 - **Middleware**: `InjectAutoreloadMiddleware` when `autoreload_url()` is set;
+  `InjectProfilerBadgeMiddleware` when profiling is enabled;
   `ErrorMiddleware` under Pyodide (Starlette's default 404 handler ran in a
   threadpool Pyodide can't use).
 - **Lifespan**: `App._lifespan` wraps an `AsyncExitStack`; `App.on_shutdown(cb)`
@@ -152,6 +154,28 @@ startup.
   the `GET /` response (via `ResponseMangler`, which fixes `Content-Length`) to
   add `<script src="__shared/shiny-autoreload.js" data-ws-url=...>` before
   `</head>` -- done as middleware so it also works on error pages.
+
+## Profiling (`--profile`)
+
+`shiny/_profile/` integrates `pyinstrument>=5.0.0` (optional extra `shiny[profile]`):
+
+- `shiny run --profile` (and `run_app(..., profile=True, profile_output=..., profile_open=...)`)
+  validates `pyinstrument` via `require_pyinstrument()` and sets `SHINY_PROFILE=1`
+  (plus `SHINY_PROFILE_OUTPUT`, `SHINY_PROFILE_OPEN`, `SHINY_PROFILE_APP_NAME`)
+  around `_run_uvicorn`, restoring prior env vars on exit.
+- Only **active app work** is sampled (excluding idle event-loop wait): app module
+  loading in `ShinyConfig.load()`, `GET /` in `App._on_root_request_cb`, session
+  init in `AppSession._run_impl`, outputs in `Outputs.__call__`, non-output effects
+  in `Effect_._run`, downloads/dynamic routes/RPCs in `AppSession`, and
+  `ExtendedTask._execution_wrapper`. Reactive updates record changed `input.*`
+  triggers on `AppSession._profile_trigger`.
+- `App.init_starlette_app` mounts `/__profile` routes and
+  `InjectProfilerBadgeMiddleware` (which injects a Shadow DOM badge before `</body>`
+  on `GET /`). Pre-constructed `App` instances passed to `run_app(app, profile=True)`
+  call `App._ensure_profiler_mounted()`.
+- On single-process exit, `finalize_profile_on_exit()` prints a terminal summary,
+  writes a standalone offline HTML report, and opens it in the browser unless
+  disabled or running in Workbench/Codespaces.
 
 ## Launching the browser
 

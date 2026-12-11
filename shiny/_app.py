@@ -39,6 +39,15 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ._autoreload import InjectAutoreloadMiddleware, autoreload_url
 from ._connection import Connection, StarletteConnection
 from ._error import ErrorMiddleware
+from ._profile import (
+    InjectProfilerBadgeMiddleware,
+    create_profile_routes,
+    get_profile_output_path,
+    get_profiler_store,
+    is_profiling_enabled,
+    profile_async,
+    write_profile_report,
+)
 from ._shinyenv import is_pyodide
 from ._utils import guess_mime_type, is_async_callable, is_test_mode, sort_keys_length
 from ._websocket_origin import log_cross_origin_once, websocket_handshake_origin_action
@@ -255,6 +264,8 @@ class App:
                 create_static_asset_route(mount_point, static_asset_path)
             )
 
+        self._profiler_mounted: bool = False
+
         starlette_app = self.init_starlette_app()
 
         self.starlette_app = starlette_app
@@ -303,6 +314,12 @@ class App:
             middleware.append(
                 starlette.middleware.Middleware(InjectAutoreloadMiddleware)
             )
+        if is_profiling_enabled():
+            routes[:0] = create_profile_routes(get_profiler_store())
+            middleware.append(
+                starlette.middleware.Middleware(InjectProfilerBadgeMiddleware)
+            )
+            self._profiler_mounted = True
         # In Pyodide mode, an HTTPException(404) being thrown resulted in
         # some default error handler (that happened not to be async) being
         # run in a threadpool, which Pyodide could not handle. So in Pyodide
@@ -319,10 +336,23 @@ class App:
 
         return starlette_app
 
+    def _ensure_profiler_mounted(self) -> None:
+        if is_profiling_enabled() and not self._profiler_mounted:
+            self.starlette_app = self.init_starlette_app()
+
     @asynccontextmanager
     async def _lifespan(self, app: starlette.applications.Starlette):
         async with self._exit_stack:
-            yield
+            try:
+                yield
+            finally:
+                if (
+                    is_profiling_enabled()
+                    and os.environ.get("SHINY_PROFILE_RELOAD_WORKER") == "1"
+                ):
+                    out_path = get_profile_output_path()
+                    if out_path is not None and get_profiler_store().events():
+                        write_profile_report(out_path)
 
     def _create_session(self, conn: Connection) -> AppSession:
         id = secrets.token_hex(32)
@@ -439,19 +469,20 @@ class App:
         Callback passed to the ConnectionManager which is invoked when a HTTP
         request for / occurs.
         """
-        ui: RenderedHTML
-        restore_ctx = await RestoreContext.from_query_string(
-            request.url.query, app=self
-        )
+        async with profile_async("page_load", "GET /"):
+            ui: RenderedHTML
+            restore_ctx = await RestoreContext.from_query_string(
+                request.url.query, app=self
+            )
 
-        if callable(self.ui):
-            # At this point, if `app.bookmark_store != "disable"`, then we've already
-            # checked that `ui` is a function (in `App._init_bookmarking()`). No need to throw warning if `ui` is _not_ a function.
-            with restore_context(restore_ctx):
-                ui = self._render_page(self.ui(request), self.lib_prefix)
-        else:
-            ui = self.ui
-        return HTMLResponse(content=ui["html"])
+            if callable(self.ui):
+                # At this point, if `app.bookmark_store != "disable"`, then we've already
+                # checked that `ui` is a function (in `App._init_bookmarking()`). No need to throw warning if `ui` is _not_ a function.
+                with restore_context(restore_ctx):
+                    ui = self._render_page(self.ui(request), self.lib_prefix)
+            else:
+                ui = self.ui
+            return HTMLResponse(content=ui["html"])
 
     async def _on_connect_cb(self, ws: starlette.websockets.WebSocket) -> None:
         """

@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import enum
 import functools
+import inspect
 import json
 import os
 import re
@@ -51,6 +52,12 @@ from .._deprecated import warn_deprecated
 from .._docstring import add_example
 from .._fileupload import FileInfo, FileUploadManager
 from .._namespaces import Id, Root
+from .._profile import (
+    format_trigger_inputs,
+    is_profiling_enabled,
+    profile_async,
+    profile_sync,
+)
 from .._typing_extensions import NotRequired, TypedDict
 from .._utils import wrap_async
 from ..bookmark import BookmarkApp, BookmarkProxy
@@ -874,6 +881,9 @@ class Session(ABC):
         """The `reactive_update` span of this session's current cycle, if any."""
         return None
 
+    def _get_profile_trigger(self) -> Optional[str]:
+        return None
+
     def _restore_gate(self, priority: int) -> Optional[asyncio.Future[None]]:
         """
         The future that this session's effect with `priority` waits on before it runs,
@@ -1078,6 +1088,7 @@ class AppSession(Session):
         self._otel_cycle_failed: bool = False
         # The `session_start` span, while the server function and first cycle run.
         self._otel_session_start_span: Optional[Span] = None
+        self._profile_trigger: Optional[str] = None
         # Actions (input updates, timer invalidations) waiting for the session to be
         # idle.
         self._cycle_start_action_queue: list[Callable[[], None]] = []
@@ -1324,8 +1335,9 @@ class AppSession(Session):
                                     # The bookmark effects start the first cycle
                                     # (and its `reactive_update` span), so create
                                     # them once `session_start` is its parent.
-                                    self.bookmark._create_effects()
-                                    self.app.server(self.input, self.output, self)
+                                    with profile_sync("session_init", "Session init"):
+                                        self.bookmark._create_effects()
+                                        self.app.server(self.input, self.output, self)
 
                                     # Start the first cycle within the
                                     # `session_start` span. This doesn't wait for
@@ -1380,6 +1392,10 @@ class AppSession(Session):
                 await self._run_session_ended_tasks()
 
     def _manage_inputs(self, data: dict[str, object]) -> None:
+        if is_profiling_enabled():
+            trigger = format_trigger_inputs(data)
+            if trigger is not None:
+                self._profile_trigger = trigger
         for key, val in data.items():
             keys = key.split(":")
             if len(keys) > 2:
@@ -1456,7 +1472,8 @@ class AppSession(Session):
             # * Using `isolate()` allows the handler to read reactive values in a
             #   non-reactive context
             with session_context(handler_session), isolate():
-                value = await async_func(*message["args"])
+                async with profile_async("rpc", f"rpc: {message['method']}"):
+                    value = await async_func(*message["args"])
         except Exception as e:
             # Safe error handling!
             if self.app.sanitize_errors and not isinstance(e, SafeException):
@@ -1580,7 +1597,14 @@ class AppSession(Session):
                         download = self._downloads[download_id]
                         filename = read_thunk_opt(download.filename)
                         content_type = read_thunk_opt(download.content_type)
-                        contents = download.handler()
+                        is_stream_fn = inspect.isgeneratorfunction(
+                            download.handler
+                        ) or inspect.isasyncgenfunction(download.handler)
+                        if is_stream_fn:
+                            contents = download.handler()
+                        else:
+                            with profile_sync("download", f"download: {download_id}"):
+                                contents = download.handler()
 
                         if filename is None:
                             if isinstance(contents, str):
@@ -1657,11 +1681,16 @@ class AppSession(Session):
                             async def wrap_content_async() -> AsyncIterable[bytes]:
                                 with session_context(self):
                                     with isolate():
-                                        async for chunk in contents:
-                                            if isinstance(chunk, str):
-                                                yield chunk.encode(download.encoding)
-                                            else:
-                                                yield chunk
+                                        async with profile_async(
+                                            "download", f"download: {download_id}"
+                                        ):
+                                            async for chunk in contents:
+                                                if isinstance(chunk, str):
+                                                    yield chunk.encode(
+                                                        download.encoding
+                                                    )
+                                                else:
+                                                    yield chunk
 
                             wrapped_contents = wrap_content_async()
 
@@ -1670,11 +1699,16 @@ class AppSession(Session):
                             async def wrap_content_sync() -> AsyncIterable[bytes]:
                                 with session_context(self):
                                     with isolate():
-                                        for chunk in contents:
-                                            if isinstance(chunk, str):
-                                                yield chunk.encode(download.encoding)
-                                            else:
-                                                yield chunk
+                                        async with profile_async(
+                                            "download", f"download: {download_id}"
+                                        ):
+                                            for chunk in contents:
+                                                if isinstance(chunk, str):
+                                                    yield chunk.encode(
+                                                        download.encoding
+                                                    )
+                                                else:
+                                                    yield chunk
 
                             wrapped_contents = wrap_content_sync()
 
@@ -1707,10 +1741,11 @@ class AppSession(Session):
 
             with session_context(self):
                 with isolate():
-                    if _utils.is_async_callable(handler):
-                        return await handler(request)
-                    else:
-                        return handler(request)
+                    async with profile_async("rpc", f"route: {name}"):
+                        if _utils.is_async_callable(handler):
+                            return await handler(request)
+                        else:
+                            return handler(request)
 
         elif action == "dataobj" and subpath == "shinytest" and request.method == "GET":
             if not self.app._test_mode:
@@ -2041,6 +2076,7 @@ class AppSession(Session):
         self._busy_count -= 1
         if self._busy_count == 0:
             self._end_otel_cycle_span()
+            self._profile_trigger = None
             self._send_message_sync({"busy": "idle"})
             # `_output_flush` sends this cycle's outputs, then starts the next action.
             self._cycle_ended = True
@@ -2048,6 +2084,9 @@ class AppSession(Session):
 
     def _otel_reactive_update_span(self) -> Optional[Span]:
         return self._otel_cycle_span
+
+    def _get_profile_trigger(self) -> Optional[str]:
+        return self._profile_trigger
 
     def _restore_gate(self, priority: int) -> Optional[asyncio.Future[None]]:
         if isinstance(self.bookmark, BookmarkApp):
@@ -2417,6 +2456,9 @@ class SessionProxy(Session):
 
     def _otel_reactive_update_span(self) -> Optional[Span]:
         return self._root_session._otel_reactive_update_span()
+
+    def _get_profile_trigger(self) -> Optional[str]:
+        return self._root_session._get_profile_trigger()
 
     def _restore_gate(self, priority: int) -> Optional[asyncio.Future[None]]:
         return self._root_session._restore_gate(priority)
@@ -3202,7 +3244,12 @@ class Outputs:
                     ):
                         with session.clientdata._output_name_ctx(output_name):
                             # Call the app's renderer function
-                            value = await renderer.render()
+                            async with profile_async(
+                                "output",
+                                f"output: {output_name}",
+                                trigger=session._get_profile_trigger(),
+                            ):
+                                value = await renderer.render()
 
                     session._outbound_message_queues.set_value(output_name, value)
 
@@ -3248,6 +3295,7 @@ class Outputs:
                     }
                 )
 
+            output_obs._profile_self = False
             output_obs.on_invalidate(
                 lambda: require_real_session()._send_progress(
                     "binding", {"id": output_name}

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from uvicorn._types import ASGIApplication
 
 from ._hostenv import is_workbench
+from ._profile import is_profiling_enabled, profile_sync
 from ._typing_extensions import NotRequired, TypedDict
 
 # Mirrors uvicorn's STARTUP_FAILURE exit code, which is only importable
@@ -32,6 +33,15 @@ class ShinyConfig(Config):
     reload: bool
     workers: int
     uds: str | None
+    _profiled_app_load: bool = False
+
+    def load(self) -> None:
+        if is_profiling_enabled() and not self._profiled_app_load:
+            self._profiled_app_load = True
+            with profile_sync("startup", "App startup"):
+                super().load()
+        else:
+            super().load()
 
 
 class ShinyServer(Server):
@@ -78,7 +88,12 @@ def _run_uvicorn(
         # older supported versions (>= 0.23) load the app inside serve() instead.
         load_app = getattr(config, "load_app", None)
         if load_app is not None:
-            load_app()
+            if is_profiling_enabled() and not config._profiled_app_load:
+                config._profiled_app_load = True
+                with profile_sync("startup", "App startup"):
+                    load_app()
+            else:
+                load_app()
 
     try:
         if config.should_reload:
