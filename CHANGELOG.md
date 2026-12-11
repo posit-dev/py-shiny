@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny apps now reject WebSocket connections opened by web pages on other sites, which could previously connect to an app with the visitor's cookies and network access (Cross-Site WebSocket Hijacking). A connection is refused with HTTP 403 when its `Origin` header does not match the host the request was sent to. If an app behind a reverse proxy now loads and then immediately disconnects, the proxy is rewriting the `Host` header: have it forward the original host (as `Host` or `X-Forwarded-Host`), or list the app's public origin in the new `SHINY_WEBSOCKET_ALLOWED_ORIGINS` environment variable (comma-separated). To log such connections instead of refusing them, set the `SHINY_WEBSOCKET_CHECK_ORIGIN` environment variable to `"warn"`; to turn the check off, set it to `"off"`. Apps hosted on Posit products (Posit Connect, Posit Workbench, Posit Cloud, and shinyapps.io) are not affected. Previewing an app in Positron in a browser (outside Posit Workbench) requires Positron 2026.12.0 or later (GHSA-xw4g-jm23-rc4c).
 
-* Python 3.10 is no longer supported; Shiny now requires Python 3.11 or later (#2519).
+* Python 3.10 is no longer supported, and Python 3.15 now is: Shiny requires Python 3.11 or later (#2519).
 
 * `reactive.poll()` and `reactive.file_reader()` no longer check for a new value as soon as the decorator is applied; the first check now happens in the session's first reactive flush. Outputs, calcs, and effects that read the value are unaffected. Code that reads it elsewhere before then, such as inside `reactive.isolate()` directly in the server function, now raises instead of getting the value: move that read into a calc or effect. `reactive.file_reader()` also no longer raises when the decorator is applied to a missing file; the error is raised when the value is read, and clears once the file exists (#2576).
 
@@ -22,8 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `render.DataGrid.to_payload()` and `render.DataTable.to_payload()` now return `"data"` as already-encoded JSON (an `orjson.Fragment`) instead of a list of rows, so the rows go to the browser without being decoded and encoded again. To read them, use `orjson.loads(orjson.dumps(payload["data"]))` (#2614).
 
 ### New features
-
-* Python 3.15 is now supported (#2519).
 
 * New `reactive.debounce()` and `reactive.throttle()` limit how often a fast-changing value, such as text being typed or a slider being dragged, reruns the slow work that depends on it. `debounce` waits until the value stops changing for a set time; `throttle` lets a change through at most once per time window. Put them under `@reactive.calc`, or call them on an existing input or calc, as in `reactive.debounce(input.search, 0.5)` (#564).
 
