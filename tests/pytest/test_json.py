@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+from types import MappingProxyType
 
 import numpy as np
 import orjson
@@ -25,6 +26,12 @@ def test_to_json_encodes_like_shiny_messages():
     assert text == (
         '{"n":2,"nan":null,"when":"2024-01-02","rows":[[1]],"keys":{"1":"a"}}'
     )
+
+
+def test_to_json_encodes_numpy_bools_and_read_only_mappings():
+    text = to_json({"any": np.bool_(True), "opts": MappingProxyType({"a": 1})})
+
+    assert text == '{"any":true,"opts":{"a":1}}'
 
 
 def test_to_json_calls_default_for_values_it_cannot_encode():

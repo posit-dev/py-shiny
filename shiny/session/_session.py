@@ -26,7 +26,6 @@ from typing import (
     Generator,
     Iterable,
     Literal,
-    Mapping,
     Optional,
     Union,
     cast,
