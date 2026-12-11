@@ -173,11 +173,26 @@ class DownloadInfo:
     encoding: str
 
 
+class OutputErrorMessage(TypedDict):
+    """An output's error, as sent to the browser."""
+
+    message: str
+    call: None
+    type: None
+
+
+class QueuedInputMessage(TypedDict):
+    """An update to an input, encoded when it was queued."""
+
+    id: str
+    message: orjson.Fragment
+
+
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
         self.values: dict[str, orjson.Fragment | None] = {}
-        self.errors: dict[str, Any] = {}
-        self.input_messages: list[dict[str, Any]] = []
+        self.errors: dict[str, OutputErrorMessage] = {}
+        self.input_messages: list[QueuedInputMessage] = []
 
         # Test-mode (`SHINY_TESTMODE`) persistent record of the last value/error
         # sent for each output. Unlike `values`/`errors`, these are NOT cleared
@@ -185,7 +200,7 @@ class OutBoundMessageQueues:
         # every output even though the transient queues are flushed each cycle.
         self._record_test_values = record_test_values
         self.test_values: dict[str, Any] = {}
-        self.test_errors: dict[str, Any] = {}
+        self.test_errors: dict[str, OutputErrorMessage] = {}
         self.test_tracebacks: dict[str, str] = {}
         """
         Formatted traceback of the last error for each output, in test mode only.
@@ -246,7 +261,9 @@ class OutBoundMessageQueues:
         if self._record_test_values:
             self.test_silent.add(id)
 
-    def set_error(self, id: str, error: Any, traceback_text: str = "") -> None:
+    def set_error(
+        self, id: str, error: OutputErrorMessage, traceback_text: str = ""
+    ) -> None:
         self.errors[id] = error
         # remove from self.values
         if id in self.values:
@@ -881,7 +898,8 @@ class Session(ABC):
             are provided by the client and return a JSON-serializable object. To
             return JSON you've already encoded, wrap it in an ``orjson.Fragment``:
             it's embedded in the response as-is, and the client's ``makeRequest()``
-            receives the parsed value.
+            receives the parsed value. A value that can't be sent is answered with an
+            error.
 
             If the value is `None`, then the handler at `name` will be removed.
         _handler_session
@@ -1825,11 +1843,7 @@ class AppSession(Session):
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
                     for key, err in omq.test_errors.items():
-                        if isinstance(err, dict):
-                            message = cast("dict[str, Any]", err).get("message")
-                        else:
-                            message = str(err)
-                        outputs[str(key)] = {"__shiny_output_error__": message}
+                        outputs[str(key)] = {"__shiny_output_error__": err["message"]}
                     payload["output"] = _filter_snapshot_block(outputs, want_output)
 
                 if select_all or want_export is not None:
@@ -3385,7 +3399,7 @@ class Outputs:
                     else:
                         err_msg = str(e)
                     # Register the outbound error message
-                    err_message = {
+                    err_message: OutputErrorMessage = {
                         "message": err_msg,
                         # TODO: is it possible to get the call?
                         "call": None,

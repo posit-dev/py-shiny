@@ -27,6 +27,7 @@ from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
 from shiny.render.renderer import Jsonifiable, Renderer
 from shiny.session import session_context
+from shiny.session._session import OutputErrorMessage
 from shiny.types import SilentException
 
 from .otel_helpers import get_exported_spans, patch_otel_tracing_state
@@ -468,6 +469,9 @@ async def test_send_message_numpy_floats_and_named_tuples():
     assert strict_json_loads(text) == {"custom": {"x": [1.5, None, [1, 2]] * 100}}
 
 
+BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
+
+
 @pytest.mark.asyncio
 async def test_queued_outputs_with_resolved_id_keys():
     # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
@@ -476,7 +480,7 @@ async def test_queued_outputs_with_resolved_id_keys():
     sess = App(ui.TagList(), None)._create_session(conn)
     omq = sess._outbound_message_queues
     omq.set_value(ResolvedId("out"), 1)
-    omq.set_error(ResolvedId("bad"), {"message": "boom"})
+    omq.set_error(ResolvedId("bad"), BOOM)
 
     await sess._send_queued_outputs()
 
@@ -484,7 +488,7 @@ async def test_queued_outputs_with_resolved_id_keys():
     assert strict_json_loads(text) == {
         "values": {"out": 1},
         "inputMessages": [],
-        "errors": {"bad": {"message": "boom"}},
+        "errors": {"bad": BOOM},
     }
 
 
