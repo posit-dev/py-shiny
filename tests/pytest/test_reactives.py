@@ -15,7 +15,7 @@ from shiny.reactive import calc, effect, event, flush, invalidate_later, isolate
 from shiny.reactive._core import ReactiveWarning
 from shiny.types import ActionButtonValue, SilentException
 
-from .mocktime import MockTime
+from .mocktime import MockTime, yield_event_loop
 
 
 @pytest.mark.asyncio
@@ -944,6 +944,35 @@ async def test_mock_time():
         assert results == ["b", "a"]
         # Prevent asyncio from complaining about a pending task not being complete
         task_c.cancel()
+
+
+@pytest.mark.asyncio
+async def test_mock_time_ignores_a_round_requested_on_a_stopped_loop():
+    # An earlier test's loop stopped with a round still requested; that round can
+    # never run, so `advance_time()` must not wait for it
+    stopped_loop = asyncio.new_event_loop()
+    stopped_loop.close()
+    reactive_core._reactive_environment._loop = stopped_loop
+    reactive_core._reactive_environment._round_requested = True
+
+    mock_time = MockTime()
+    with mock_time():
+        sleeper = asyncio.create_task(asyncio.sleep(1))
+        # Let the sleeper start waiting (its own `advance_time(0)` included)
+        while not mock_time._sleepers or mock_time._is_advancing:
+            await yield_event_loop()
+        advance = asyncio.create_task(mock_time.advance_time(2))
+        # Count loop turns, not seconds: the loop's clock is the mocked one
+        for _ in range(100):
+            if advance.done():
+                break
+            await yield_event_loop()
+        finished = advance.done()
+        advance.cancel()
+        sleeper.cancel()
+
+    assert finished
+    assert advance.exception() is None
 
 
 # ------------------------------------------------------------
