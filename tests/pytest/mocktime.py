@@ -61,10 +61,12 @@ class MockTime:
                 # that are themselves in a (mocked) sleep, which only this loop can
                 # end.
                 await yield_event_loop()
+                # Don't also wait on a non-empty effect queue: on this loop, queuing
+                # an effect requests a round, so a queue with no round requested
+                # was left by an earlier test and will never be run
                 while (
                     _reactive_environment._round_requested
                     or _reactive_environment._round_running
-                    or not _reactive_environment._effect_queue.empty()
                 ):
                     await yield_event_loop()
             self._time = end_time
