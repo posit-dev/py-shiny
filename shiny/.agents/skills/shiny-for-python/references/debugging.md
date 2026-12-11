@@ -122,10 +122,10 @@ shiny run app.py --profile
 - Captures **active app work** (app startup, `GET /` page loads, session init,
   output renders, reactive effects, downloads, RPCs, and `ExtendedTask`s) while
   excluding idle event-loop wait time.
-- Serves a live interactive flamegraph, call stack, and plain-English hotspot
-  summary at `/__profile` (reachable via the floating **Profile** badge in the
-  app). Includes pause/resume, clear, standalone HTML download, and Speedscope
-  JSON export.
+- Serves a live interactive flamegraph, call stack, per-line source code timing
+  panel, and plain-English hotspot summary at `/__profile` (reachable via the
+  floating **Profile** badge in the app). Includes pause/resume, clear,
+  standalone HTML download, and Speedscope JSON export.
 - On exit (`Ctrl+C`), prints a terminal summary, saves a standalone HTML report
   (set an explicit path with `--profile-output report.html`, which implies
   `--profile`), and opens it in the browser (disable with `--no-profile-open`).
