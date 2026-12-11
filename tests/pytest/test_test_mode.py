@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import orjson
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
@@ -615,6 +616,31 @@ async def test_input_snapshot_preprocess_applied(
     body = orjson.loads(resp.body)
     assert body["input"]["t"] == "<time>"
     assert body["input"]["x"] == 20
+
+
+@pytest.mark.asyncio
+async def test_output_snapshot_preprocess_sees_decoded_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A data frame's rows are an `orjson.Fragment`, which can't be indexed or compared
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    session = _make_app_session()
+    session._outbound_message_queues.set_value(
+        "df", {"payload": {"data": orjson.Fragment(b"[[1],[2],[3]]")}}
+    )
+    seen: list[object] = []
+
+    async def first_row(value: Any) -> Any:
+        seen.append(value)
+        return value["payload"]["data"][:1]
+
+    renderer = SimpleNamespace(_snapshot_preprocess_fn=first_row)
+    session.output._outputs["df"] = cast(Any, SimpleNamespace(renderer=renderer))
+
+    snapshot = await session._build_test_snapshot(want_output="1")
+
+    assert seen == [{"payload": {"data": [[1], [2], [3]]}}]
+    assert snapshot["output"]["df"] == [[1]]
 
 
 @pytest.mark.asyncio

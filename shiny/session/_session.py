@@ -4,9 +4,11 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import enum
 import functools
 import json
+import numbers
 import os
 import re
 import sys
@@ -623,7 +625,11 @@ class Session(ABC):
 
     @add_example(example_name="session_send_custom_message")
     @abstractmethod
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
+    ) -> None:
         """
         Send a message to the client.
 
@@ -632,7 +638,12 @@ class Session(ABC):
         type
             The type of message to send.
         message
-            The message to send.
+            The message to send. To send JSON you've already encoded, pass it as an
+            ``orjson.Fragment``: it's embedded in the message as-is instead of being
+            encoded again, and the JavaScript handler receives the parsed object.
+            It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
+            it isn't otherwise validated: invalid JSON is only caught by the browser,
+            which drops the message.
 
         Note
         ----
@@ -1255,7 +1266,7 @@ class AppSession(Session):
                 while True:
                     message: str = await self._conn.receive()
                     if self._debug:
-                        print("RECV: " + message, flush=True)
+                        _print_debug("RECV: " + message)
 
                     try:
                         message_obj = json.loads(
@@ -1477,7 +1488,7 @@ class AppSession(Session):
         async def uploadInit(file_infos: list[FileInfo]) -> dict[str, Jsonifiable]:
             with session_context(self):
                 if self._debug:
-                    print("Upload init: " + str(file_infos), flush=True)
+                    _print_debug("Upload init: " + str(file_infos))
 
                 # TODO: Don't alter message in place?
                 for fi in file_infos:
@@ -1784,7 +1795,7 @@ class AppSession(Session):
                         )
                         if preprocess is not None:
                             try:
-                                val = await preprocess(val)
+                                val = await preprocess(decode_fragments(val))
                             except Exception as e:
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
@@ -1830,19 +1841,19 @@ class AppSession(Session):
         msg: dict[str, object] = {"progress": {"type": type, "message": message}}
         self._send_message_sync(msg)
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
+    ) -> None:
         await self._send_message({"custom": {type: message}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
-        message_str = json.dumps(message)
+        message_str = encode_message_dict(message)
         if self._debug:
-            print(
+            _print_debug(
                 "SEND: "
-                + re.sub(
-                    "(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str + "\n"
-                ),
-                end="",
-                flush=True,
+                + re.sub("(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str)
             )
         await self._conn.send(message_str)
 
@@ -2406,7 +2417,11 @@ class SessionProxy(Session):
     def _send_progress(self, type: str, message: object) -> None:
         self._root_session._send_progress(type, message)  # pyright: ignore
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
+    ) -> None:
         await self._root_session.send_custom_message(type, message)
 
     def _increment_busy_count(self) -> None:
@@ -2504,6 +2519,98 @@ class SessionProxy(Session):
             )(fn)
 
         return wrapper
+
+
+def encode_message_dict(message: dict[str, object]) -> str:
+    """
+    JSON-encode a message for the client, one top-level value at a time.
+
+    A value that can't be encoded is left out, with a `SessionWarning` naming its
+    key, so it doesn't stop the rest of the message from reaching the browser.
+    """
+    fragments: dict[str, orjson.Fragment] = {}
+    for key, value in message.items():
+        try:
+            fragments[key] = orjson.Fragment(encode_value(value))
+        except orjson.JSONEncodeError as e:
+            # `orjson` keeps the `default=` hook's clearer message as the cause
+            reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
+            warnings.warn(
+                f"Left `{key}` out of the message to the browser: {reason}",
+                SessionWarning,
+                stacklevel=2,
+            )
+    return orjson.dumps(fragments).decode()
+
+
+def encode_value(value: object) -> bytes:
+    """
+    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
+    `TypeError`) if it can't be encoded.
+
+    `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
+    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
+    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
+    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
+    browser would round them anyway) and strings with lone surrogates.
+    """
+    return orjson.dumps(
+        value,
+        default=orjson_default,
+        option=orjson.OPT_NON_STR_KEYS,
+    )
+
+
+def orjson_default(value: object) -> object:
+    """
+    `orjson.dumps(default=)` hook for values `orjson` rejects.
+
+    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
+    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
+    doesn't turn iterables into lists, which would send a data frame as just its
+    column names. Named tuples become lists, as `json` sends them. Subclasses of
+    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
+    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
+    """
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        # `orjson` sends `NaN` and infinities as `null`
+        return float(value)
+    if isinstance(value, tuple):
+        return list(cast("tuple[object, ...]", value))
+    if isinstance(value, (datetime.date, datetime.time)):
+        # pandas' `NaT` is the only one not equal to itself
+        if value != value:
+            return None
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def _print_debug(text: str) -> None:
+    """
+    Print a `debug=True` log line. Characters the console can't show are escaped
+    (e.g. an emoji is printed as `\\U0001f600` when Windows sends output to a file
+    as cp1252), so logging never raises `UnicodeEncodeError` and stops a message.
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
+
+def decode_fragments(value: object) -> object:
+    """
+    Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
+    the Python objects it encodes, for code that needs to read them (e.g. a data frame's
+    rows given to a `snapshot_preprocess()` function).
+    """
+    if isinstance(value, orjson.Fragment):
+        return orjson.loads(orjson.dumps(value))
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value)
+        return {key: decode_fragments(v) for key, v in items.items()}
+    if isinstance(value, list):
+        return [decode_fragments(v) for v in cast("list[object]", value)]
+    return value
 
 
 # ======================================================================================

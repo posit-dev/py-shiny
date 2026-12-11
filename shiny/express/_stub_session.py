@@ -11,6 +11,8 @@ from ..session import Inputs, Outputs, Session
 from ..session._session import SessionProxy
 
 if TYPE_CHECKING:
+    import orjson
+
     from ..session._session import DownloadHandler, DynamicRouteHandler, RenderedDeps
     from ..types import Jsonifiable
     from ._run import AppOpts
@@ -112,7 +114,11 @@ class ExpressStubSession(Session):
     def _send_progress(self, type: str, message: object) -> None:
         return
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: dict[str, object] | orjson.Fragment,
+    ) -> None:
         return
 
     def set_message_handler(

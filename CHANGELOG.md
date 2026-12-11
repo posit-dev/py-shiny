@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * `reactive.invalidate_later()`'s first argument is renamed from `delay` to `delay_secs`, to make clear it's in seconds, not milliseconds. Passing `delay=` still works but is deprecated (#2604).
 
+* In the dictionary returned by `render.DataGrid.to_payload()` and `render.DataTable.to_payload()`, `"data"` is now the rows as already-encoded JSON (an `orjson.Fragment`) instead of a list of rows. This lets the rows go to the browser without being decoded and encoded again. To read them, use `orjson.loads(orjson.dumps(payload["data"]))` (#2614).
+
 ### New features
 
 * Helpers and modules that only have a `session` can now keep per-session state that isn't reactive, such as a user's credentials or a database connection, in `session.user_data`. It's a dict that all of a session's modules share, and it's discarded when the session ends (#2543).
@@ -27,7 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Python 3.15 is now supported (#2519).
 
+* `session.send_custom_message()` now accepts JSON you've already encoded, wrapped in an `orjson.Fragment`. It's embedded in the message as-is, so the JavaScript handler receives the parsed object, and a large payload isn't encoded a second time on the server and parsed a second time in the browser (#2614).
+
+  ```python
+  await session.send_custom_message("my-handler", orjson.Fragment(encoded))
+  ```
+
 ### Improvements
+
+* `@render.data_frame` now sends large data frames faster and with less memory. For 1 million rows of 10 numeric columns, preparing the message took 0.4 seconds instead of 3.2, and peak memory fell from 1.8 GB to 1.0 GB. Other large messages to the browser, such as a big `session.send_custom_message()` payload, are also encoded several times faster (#2614).
+
+* `session.send_custom_message()` and other messages to the browser now accept `datetime`, `date`, `time` (including pandas' `Timestamp`), `UUID`, `Enum`, and dataclass values, which used to raise a `TypeError`. Dates and times are sent as ISO 8601 strings, and pandas' `NaT` as `null` (#2614).
 
 * On Python 3.15 and later, `import shiny` defers imports of `narwhals`, `shinychat`, and the CLI and server dependencies until first use. In a warm-cache benchmark on CPython 3.15.0, `import shiny` took about 140 ms, down from 310 ms (#2564).
 
@@ -50,6 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * A malformed message from the browser now closes the session with a clear error, such as `Message 'method' must be a string.`, instead of an unrelated `TypeError` traceback (#2607).
 
 ### Bug fixes
+
+* A `NaN` or infinite number, including a NumPy float, is now sent to the browser as `null`, whether in an output value, an input update, or `session.send_custom_message()`. It used to be sent as a bare `NaN` or `Infinity`, which is not valid JSON, so the browser discarded the whole message with a console error (#2614).
+
+* When a message to the browser holds a value that can't be sent, such as a `set`, Shiny now leaves out that part of the message (e.g. all output values of that update, or that custom message) with a warning that names it, and still sends the other parts. It used to raise `TypeError`, which closed the session. Integers beyond 64 bits and strings with lone surrogates are now left out the same way; they used to be sent, but the browser rounds such integers anyway (#2614).
+
+* With `debug=True`, logging a message that holds a character the console can't show, such as an emoji when Windows sends output to a file, no longer raises `UnicodeEncodeError` and stops the message. The character is printed escaped instead (#2614).
+
+* Passing a NumPy integer, such as `df["x"].sum()`, to an input update like `ui.update_numeric()`, or in `session.send_custom_message()`, no longer fails with `TypeError: Object of type int64 is not JSON serializable` (#2614).
 
 * Apps that use `reactive.poll()` or `reactive.file_reader()` no longer grow in memory with every poll (roughly 150 MB per day per reader at the default 1-second interval). Relatedly, `on_invalidate()` callbacks registered inside `reactive.isolate()` now run when the block exits, instead of later or never (#2642).
 

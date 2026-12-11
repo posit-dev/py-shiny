@@ -144,8 +144,9 @@ session ids get a 404.
 
 ## Server -> client messages
 
-All of them go through `AppSession._send_message` (async, `json.dumps`, logs
-`SEND:` when `debug=True`) or `_send_message_sync`. The sync version uses
+All of them go through `AppSession._send_message` (async, `encode_message_dict()`,
+logs `SEND:` when `debug=True`) or `_send_message_sync`. `encode_message_dict()`
+uses `orjson`, and leaves out the parts `orjson` can't encode (see Pitfalls). The sync version uses
 `_utils.run_coro_hybrid`, which runs the send right away up to its first await
 instead of scheduling a task. `SessionProxy` forwards everything to the root;
 only `send_input_message` (`ns(id)`), `set_message_handler`, and `dynamic_route`
@@ -323,6 +324,35 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Hidden-by-default outputs.** An output only renders after the client
   reports `.clientdata_output_<id>_hidden = False`. Server-only tests with
   `MockConnection` have to send that input, or pass `suspend_when_hidden=False`.
+- **One JSON encoder, no fallback.** `encode_value()` uses `orjson`: `NaN` and
+  `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
+  encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
+  rows) is embedded as it is. Values `orjson` rejects go through the
+  `orjson_default()` hook: number types (`numpy.int64`, `numpy.float64`) become
+  `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
+  `numpy.float64` `NaN` also becomes `null`; named tuples become lists;
+  `datetime`/`date`/`time` subclasses (pandas' `Timestamp`, which `orjson`
+  rejects) become ISO strings, and pandas' `NaT` becomes `null`.
+  Iterables are deliberately not turned into lists, which would send a pandas
+  `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
+  keys that are not exactly `str` (output ids are `ResolvedId`; pandas'
+  `value_counts().to_dict()` has `int` keys) are written as `json` writes them,
+  in the same single call. It costs about 1.7x on messages with many dict keys,
+  still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
+  a `NaN` key becomes `"null"`). There is deliberately no stdlib `json`
+  fallback: what `orjson` still rejects is either unencodable (a `set`, a
+  `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
+  rounds anyway; strings with lone surrogates, which aren't valid Unicode).
+  Instead, `encode_message_dict()` encodes each top-level value of the message
+  (`values`, `errors`, `inputMessages`, `custom`) on its own and joins them as
+  `orjson.Fragment`s. A top-level value that fails is left out with a
+  `SessionWarning` naming its key, so e.g. a bad custom message doesn't stop the
+  outputs; one bad output still drops all of that update's `values`. It is
+  deliberately one level, not recursive.
+  Code that reads a value with a `Fragment` in it
+  (e.g. a `snapshot_preprocess()` function) gets it through
+  `decode_fragments()`. Don't hand a `Fragment` to anything but
+  `encode_value()` or `orjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and errors end up in the
   ignored future, not raised at the call site.
