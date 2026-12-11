@@ -45,6 +45,10 @@ class MockTime:
                 raise ValueError("MockTime cannot move backwards in time")
             end_time = self._time + secs
 
+            # Drop a round left requested (or running) by an earlier test's loop: it
+            # can never run, so waiting on it below would hang this test
+            _reactive_environment._adopt_loop(asyncio.get_running_loop())
+
             await yield_event_loop()
 
             # It's OK for self._sleepers to be mutated as we go
@@ -57,10 +61,12 @@ class MockTime:
                 # that are themselves in a (mocked) sleep, which only this loop can
                 # end.
                 await yield_event_loop()
+                # Don't also wait on a non-empty effect queue: on this loop, queuing
+                # an effect requests a round, so a queue with no round requested
+                # was left by an earlier test and will never be run
                 while (
                     _reactive_environment._round_requested
                     or _reactive_environment._round_running
-                    or not _reactive_environment._effect_queue.empty()
                 ):
                     await yield_event_loop()
             self._time = end_time
