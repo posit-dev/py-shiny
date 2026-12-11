@@ -96,6 +96,11 @@ Repo: `posit-dev/py-shiny`
 
 A reusable Playwright test script is available at [`references/test_shinylive_site.py`](references/test_shinylive_site.py). It:
 - Takes a base URL as argument (works for local, github.io, or shinylive.io)
+- First checks that the site runs the latest shinylive release: the `// Shinylive X.Y.Z`
+  banner at the top of the site's `shinylive.js` must match the newest `posit-dev/shinylive`
+  GitHub release. On a mismatch it exits before testing any example. Pass
+  `--expect-version X.Y.Z` when a different version is intended, such as a Phase 6 local
+  build of a release that isn't tagged yet
 - Uses fresh browser contexts per example (no cached state)
 - Appends a cache-busting `?v={timestamp}` query param
 - Tests all Python examples in parallel batches of 5
@@ -103,8 +108,8 @@ A reusable Playwright test script is available at [`references/test_shinylive_si
 
 **Usage:**
 ```bash
-# Local (during Phase 6 build)
-python references/test_shinylive_site.py "http://localhost:3000/examples/"
+# Local (during Phase 6 build, before the release is tagged)
+python references/test_shinylive_site.py "http://localhost:3000/examples/" --expect-version X.Y.Z
 
 # github.io (after main branch deploy)
 python references/test_shinylive_site.py "https://posit-dev.github.io/shinylive/py/examples/"
@@ -117,6 +122,8 @@ python references/test_shinylive_site.py "https://posit-dev.github.io/py-shiny/s
 ```
 
 **Requires:** `pip install playwright && playwright install chromium`
+
+A full run of the 30 examples takes about 2 minutes.
 
 After running, present results to the user:
 
@@ -446,7 +453,7 @@ examples at **`/examples/`** — `/py/examples/` exists only on the deployed sit
 locally. Root serves `/app/`, `/editor/`, `/examples/` and `/shinylive/`.
 
 ```bash
-python references/test_shinylive_site.py "http://localhost:3000/examples/"
+python references/test_shinylive_site.py "http://localhost:3000/examples/" --expect-version X.Y.Z
 ```
 
 Sanity check the example counts against `examples/index.json`:

@@ -1,18 +1,28 @@
 """Test all shinylive Python examples on a given site for console errors.
 
+Before testing, it checks that the site runs the latest shinylive release: the
+version in the site's `shinylive.js` banner must match the newest
+`posit-dev/shinylive` GitHub release. Use `--expect-version` to check against a
+different version, e.g. a local Phase 6 build of a release that isn't tagged yet.
+
 Usage:
-    python test_shinylive_site.py <base_url> [output_json]
+    python test_shinylive_site.py <base_url> [output_json] [--expect-version X.Y.Z]
 
 Examples:
     python test_shinylive_site.py "https://posit-dev.github.io/shinylive/py/examples/"
     python test_shinylive_site.py "https://shinylive.io/py/examples/"
+    python test_shinylive_site.py "http://localhost:3000/examples/" --expect-version 0.12.0
 """
 
+import argparse
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import time
+import urllib.request
+from urllib.parse import urljoin
 
 from playwright.async_api import async_playwright
 
@@ -49,6 +59,41 @@ def fetch_examples() -> list[str]:
         f"Check the shinylive repo for issues."
     )
     return examples
+
+
+def latest_shinylive_release() -> str:
+    """Return the newest `posit-dev/shinylive` release version, without a leading `v`."""
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "repos/posit-dev/shinylive/releases/latest",
+            "--jq",
+            ".tag_name",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip().removeprefix("v")
+
+
+def site_shinylive_version(base_url: str) -> str:
+    """Read the shinylive version from the site's `shinylive.js` banner.
+
+    The build writes `// Shinylive X.Y.Z` as the first line of `shinylive.js`. The
+    examples page loads it from `../shinylive/shinylive.js`, which holds for both
+    the deployed layout (`/py/examples/`) and `make serve` (`/examples/`).
+
+    Raises `ValueError` if the banner is missing.
+    """
+    js_url = urljoin(base_url, f"../shinylive/shinylive.js?v={CACHE_BUSTER}")
+    with urllib.request.urlopen(js_url, timeout=30) as resp:
+        head = resp.read(200).decode("utf-8", errors="replace")
+    match = re.match(r"// Shinylive (\S+)", head)
+    if match is None:
+        raise ValueError(f"No `// Shinylive X.Y.Z` banner at the top of {js_url}")
+    return match.group(1)
 
 
 async def test_example(browser, base_url, example_name, timeout_ms=45000):
@@ -100,12 +145,30 @@ async def test_example(browser, base_url, example_name, timeout_ms=45000):
 
 
 async def main():
-    if len(sys.argv) < 2:
-        print(__doc__)
-        return 1
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("base_url")
+    parser.add_argument("output_json", nargs="?")
+    parser.add_argument(
+        "--expect-version",
+        help="Shinylive version the site must run (default: latest GitHub release)",
+    )
+    args = parser.parse_args()
 
-    base_url = sys.argv[1].rstrip("/") + "/"
-    output_path = sys.argv[2] if len(sys.argv) > 2 else None
+    base_url = args.base_url.rstrip("/") + "/"
+    output_path = args.output_json
+
+    expected = args.expect_version or latest_shinylive_release()
+    actual = site_shinylive_version(base_url)
+    print(f"Shinylive version on site: {actual} (expected {expected})")
+    if actual != expected:
+        print(
+            f"\nERROR: {base_url} runs shinylive {actual}, not {expected}. "
+            "Wait for the site to deploy the expected release, or pass "
+            "--expect-version if a different version is intended."
+        )
+        return 1
 
     print("Fetching example list from GitHub...", flush=True)
     examples = fetch_examples()
