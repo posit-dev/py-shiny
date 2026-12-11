@@ -367,15 +367,14 @@ release of the dependent can be pinned the same way.
 - [ ] **DEPLOY GATE 2 (shinylive.io)**: Wait for the `deploy` branch deploy to shinylive.io to finish. Then bust all browser caches and verify apps work on shinylive.io using the same testing procedure with cache-busting (fresh incognito context or `?v={timestamp}` query params).
 - [ ] Create GH Release. Check existing release note conventions (`gh api repos/posit-dev/shinylive/releases --jq '.[:3] | .[] | .body'`) and match the format used by recent releases.
       Publishing the release is what builds `shinylive-X.Y.Z.tar.gz` (`build.yml` runs on
-      `release: published`); the tag alone does not. The Phase 7 and 8 PRs fail CI until
-      that file exists, so open them early, but rerun their CI only after the upload. If the
-      user wants to unblock them sooner, the release can be published once github.io is
-      verified, before shinylive.io — ask first.
+      `release: published`); the tag alone does not. Any Phase 7 or 8 PR that tests against
+      this version fails CI until that file exists, so rerun its CI only after the upload.
 - [ ] Wait for release to succeed and build artifact to appear in GH Release page
 - [ ] Confirm the artifact really uploaded — `gh release view vX.Y.Z --repo posit-dev/shinylive
       --json assets` should show `shinylive-X.Y.Z.tar.gz` with `state=uploaded` (it is ~435 MB,
-      so it appears a while after the release object does). Phases 7 and 8 pin this as
-      `SHINYLIVE_ASSETS_VERSION`, so a missing artifact blocks both.
+      so it appears a while after the release object does). py-shinylive and r-shinylive users
+      download this file once their daily check finds the new release, so a missing artifact
+      breaks them.
 - [ ] **Clean up**: kill the `make serve` dev server this phase started (port 3000) and confirm
       the port closed. See "Clean up background processes at the end of each phase" in
       `SKILL.md`.
@@ -469,23 +468,26 @@ Ask user: "Which package submodules need updating?"
 
 Repo: `posit-dev/py-shinylive`
 
-- [ ] **Confirm version**: Look up the current version (`gh api repos/posit-dev/py-shinylive/releases/latest --jq .tag_name`), suggest the next minor bump, and ask the user to confirm the release version
-- [ ] Checkout branch `rc-vX.Y.Z`
-- [ ] Bump `SHINYLIVE_PACKAGE_VERSION` in `shinylive/_version/__init__.py`
-- [ ] Bump `SHINYLIVE_ASSETS_VERSION` in `shinylive/_version/__init__.py` to the Phase 6 shinylive JS version
-- [ ] Update `CHANGELOG.md`
-- [ ] Commit, push, open PR
-- [ ] Wait for CI to pass
-- [ ] Verify no additional commits were added beyond release prep
-- [ ] **PRE-RELEASE GATE**: Present release summary (package, version, shinylive JS version, changelog) and get explicit user confirmation before proceeding
-- [ ] Squash merge the RC PR into main via GitHub (this is the release commit)
-- [ ] Tag the squash commit on main: `git checkout main && git pull && git tag vX.Y.Z && git push origin vX.Y.Z`
-- [ ] Create GH Release with title **`shinylive X.Y.Z`** (NOT `py-shinylive X.Y.Z` and NOT `vX.Y.Z`). The `.github/workflows/build.yml` "Deploy to PyPI" step is gated by `if: startsWith(github.event.release.name, 'shinylive')` — if the release title does not start with `shinylive`, the publish step silently skips and the package never reaches PyPI even though the workflow reports success.
-- [ ] Wait for PyPI publish to succeed
+py-shinylive no longer pins one assets version. `SHINYLIVE_ASSETS_VERSION_DEFAULT` in
+`shinylive/_version/__init__.py` is a series (e.g. `"0.11.*"`), and users pick up the newest
+patch in that series within a day. **A new shinylive patch release (Phase 6) does not need a
+py-shinylive release or any constant change.**
 
-If PyPI fails, delete tag and release, fix, redo. If the publish step was skipped because of a mistitled release (e.g. `py-shinylive X.Y.Z`), delete the GH Release object only (keep the tag) and recreate it with title `shinylive X.Y.Z` — this re-fires the `release: published` event and the publish step will then match the `startsWith('shinylive')` predicate.
+A py-shinylive release is needed only when:
 
-Ask user: "Is py-shinylive being released this cycle?"
+- Phase 6 started a new minor series (e.g. `0.12.0`), so `SHINYLIVE_ASSETS_VERSION_DEFAULT`
+  must move; or
+- py-shinylive itself has unreleased changes the user wants to ship.
+
+- [ ] Ask user: "Is py-shinylive being released this cycle?" Check
+      `## [UNRELEASED]` in its `CHANGELOG.md` and whether Phase 6 started a new minor series
+      to help them decide. If no, skip this phase.
+- [ ] If yes, follow py-shinylive's own release skill,
+      [`.agents/skills/release-py-shinylive/SKILL.md`](https://github.com/posit-dev/py-shinylive/blob/main/.agents/skills/release-py-shinylive/SKILL.md),
+      in a clone of that repo. It covers the version bump, the assets series and fallback,
+      the release-only asset tests, the pre-release gate, the GH Release title
+      (`shinylive X.Y.Z`, which gates the PyPI publish), conda-forge, and r-shinylive
+      follow-ups. Come back here when it is done.
 
 ---
 
@@ -493,29 +495,19 @@ Ask user: "Is py-shinylive being released this cycle?"
 
 Repo: `posit-dev/r-shinylive`
 
-Use the shinylive JS version from Phase 6 (already known at this point).
+Like py-shinylive, r-shinylive uses an assets series (`SHINYLIVE_ASSETS_VERSION_DEFAULT` in
+`R/version.R`) and picks up new patch releases on its own. **A new shinylive patch release
+needs no r-shinylive change.**
 
-- [ ] Check for any existing open PRs that bump `SHINYLIVE_ASSETS_VERSION` (`gh pr list --repo posit-dev/r-shinylive --state open --search "SHINYLIVE_ASSETS_VERSION"`). If found, close them.
-- [ ] Create a branch with the following changes:
-  - Update `SHINYLIVE_ASSETS_VERSION` in `R/version.R` to the Phase 6 shinylive JS version
-  - Bump `Version` in `DESCRIPTION` to the next dev version (e.g., `0.4.1.9000`) — **only if
-    it is not already a dev version**. If it already ends in `.9000` there is nothing to do,
-    and the NEWS entry goes under the existing `# shinylive (development version)` heading.
-  - Add a `NEWS.md` entry noting the assets update. Match the established wording, which
-    links the release and calls out what changed for R users — usually whether the bundled
-    webR moved, since a py-shiny-only bump does not affect R apps.
-- [ ] Commit, push, open PR
-- [ ] Wait for CI to pass
-- [ ] Ask user to confirm before merging the PR
-- [ ] Merge PR (squash merge)
+- [ ] If Phase 6 was a patch release in the current series, skip this phase.
+- [ ] If Phase 6 started a new minor series, or r-shinylive needs a newer fallback patch,
+      follow r-shinylive's own skill,
+      [`.agents/skills/update-assets-version/SKILL.md`](https://github.com/posit-dev/r-shinylive/blob/main/.agents/skills/update-assets-version/SKILL.md),
+      in a clone of that repo.
+- [ ] Ask user to confirm before merging the PR, then squash merge.
 
-**This does not ship to users.** r-shinylive releases through CRAN, so a dev-version assets
-bump reaches R users only at its next CRAN release. Say so when reporting the phase complete,
-or it reads as though the R side is live like the PyPI packages are.
-
-**Note the assets version may skip releases.** If a shinylive version was cut but never
-deployed to shinylive.io (see the note on v0.10.13), r-shinylive will be behind by more than
-one. Bump to the current one and mention the skip in the PR body.
+**This does not ship to users.** r-shinylive releases through CRAN, so a change here reaches
+R users only at its next CRAN release. Say so when reporting the phase complete.
 
 ### A formatter bot may push to your PR branch
 
@@ -550,6 +542,7 @@ gh api -X POST repos/posit-dev/r-shinylive/actions/runs/<RUN_ID>/approve
 
 Repo: `posit-dev/py-shiny`
 
+- [ ] Skip this phase if py-shinylive was not released in Phase 7.
 - [ ] Create a branch to bump shinylive version in the `[doc]` extras of `pyproject.toml` (e.g., `"shinylive>=0.8.8"`)
 - [ ] Commit, push, open PR
 - [ ] Wait for CI to pass
@@ -565,8 +558,8 @@ Repo: `posit-dev/py-shiny-site`
 - [ ] Update the py-shiny submodule to point to the release tag. **Check how far behind it
       was** — if it lagged by more than one release, the PR also lands the intermediate ones,
       which is worth saying in the PR body (a skipped security patch especially).
-- [ ] Update py-shinylive version in `requirements.txt`. Note this is an **exact** pin
-      (`shinylive==0.8.11`), not a floor.
+- [ ] If py-shinylive was released in Phase 7, update its version in `requirements.txt`.
+      Note this is an **exact** pin (`shinylive==0.8.11`), not a floor.
 - [ ] Create a PR
 - [ ] Use deployment preview to verify:
   - [ ] API docs are correct — especially pages for APIs the release added
