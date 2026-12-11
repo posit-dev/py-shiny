@@ -6,7 +6,7 @@ import os
 import sys
 import tempfile
 import webbrowser
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -197,7 +197,7 @@ def profile_sync(
     label: str,
     *,
     trigger: str | None = None,
-) -> Iterator[None]:
+) -> Generator[None, None, None]:
     if not is_profiling_enabled():
         yield
         return
@@ -219,7 +219,7 @@ async def profile_async(
     label: str,
     *,
     trigger: str | None = None,
-) -> AsyncIterator[None]:
+) -> AsyncGenerator[None, None]:
     if not is_profiling_enabled():
         yield
         return
