@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes
 
-* `import shiny` no longer emits a `DeprecationWarning` about the `opentelemetry._logs` module when `opentelemetry-api` 1.46.0 or later is installed. Projects whose pytest configuration turns warnings into errors could not run their tests (#2675).
+* `import shiny` no longer emits a `DeprecationWarning` about the `opentelemetry._logs` module when `opentelemetry-api` 1.46.0 or later is installed. Projects whose pytest configuration turns warnings into errors could not run their tests (#2676).
 
 ## [1.10.0] - 2026-12-11
 
