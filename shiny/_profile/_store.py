@@ -93,6 +93,8 @@ class ProfileEvent:
     sample_count: int
     session: Session
     trigger: str | None = None
+    gc_time: float = 0.0
+    gc_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -107,6 +109,11 @@ class ProfileEvent:
             "cpu_time": self.cpu_time,
             "cpu_time_fmt": format_duration(self.cpu_time),
             "sample_count": self.sample_count,
+            "gc_time": self.gc_time,
+            "gc_time_fmt": (
+                format_duration(self.gc_time) if self.gc_time > 0 else "0 ms"
+            ),
+            "gc_count": self.gc_count,
         }
 
 
@@ -223,6 +230,8 @@ class ProfileSummary:
     by_kind: list[KindBreakdown]
     hotspots: list[HotspotEntry]
     takeaway: str
+    total_gc_time: float = 0.0
+    total_gc_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         tracked = self.app_time + self.await_time + self.library_time
@@ -247,6 +256,13 @@ class ProfileSummary:
             "total_cpu_time": self.total_cpu_time,
             "total_cpu_time_fmt": format_duration(self.total_cpu_time),
             "total_samples": self.total_samples,
+            "total_gc_time": self.total_gc_time,
+            "total_gc_time_fmt": (
+                format_duration(self.total_gc_time)
+                if self.total_gc_time > 0
+                else "0 ms"
+            ),
+            "total_gc_count": self.total_gc_count,
             "app_time": self.app_time,
             "app_time_fmt": format_duration(self.app_time),
             "app_pct": app_pct,
@@ -312,6 +328,8 @@ def _build_takeaway(
     library_time: float,
     slowest_event: ProfileEvent | None,
     hotspots: list[HotspotEntry],
+    total_gc_time: float = 0.0,
+    total_gc_count: int = 0,
 ) -> str:
     if event_count == 0:
         return (
@@ -360,7 +378,18 @@ def _build_takeaway(
             "called libraries (e.g., data processing, plotting, or rendering)."
         )
 
-    return f"{lead}{slowest_part}{top_part}"
+    gc_part = ""
+    if (
+        total_gc_count > 0
+        and total_duration > 0
+        and (total_gc_time / total_duration) >= 0.1
+    ):
+        gc_part = (
+            f" Garbage collection took {format_duration(total_gc_time)} "
+            f"({(total_gc_time / total_duration) * 100:.0f}% across {total_gc_count} run(s))."
+        )
+
+    return f"{lead}{slowest_part}{top_part}{gc_part}"
 
 
 @dataclass
@@ -754,6 +783,8 @@ class ProfileStore:
         session: Session,
         *,
         trigger: str | None = None,
+        gc_time: float = 0.0,
+        gc_count: int = 0,
     ) -> ProfileEvent | None:
         prefix = shiny_package_prefix()
         if prefix not in session.sys_prefixes:
@@ -773,6 +804,8 @@ class ProfileStore:
                 sample_count=session.sample_count,
                 session=session,
                 trigger=trigger,
+                gc_time=gc_time,
+                gc_count=gc_count,
             )
             self._next_id += 1
             self._events.append(event)
@@ -875,6 +908,8 @@ class ProfileStore:
                 library_time=library_time,
                 slowest_event=event,
                 hotspots=hotspots,
+                total_gc_time=event.gc_time,
+                total_gc_count=event.gc_count,
             )
             return ProfileSummary(
                 event_count=1,
@@ -888,6 +923,8 @@ class ProfileStore:
                 by_kind=by_kind,
                 hotspots=hotspots,
                 takeaway=takeaway,
+                total_gc_time=event.gc_time,
+                total_gc_count=event.gc_count,
             )
 
         with self._lock:
@@ -901,6 +938,8 @@ class ProfileStore:
         total_duration = 0.0
         total_cpu_time = 0.0
         total_samples = 0
+        total_gc_time = 0.0
+        total_gc_count = 0
         slowest_event: ProfileEvent | None = None
         kind_counts: dict[ProfileEventKind, int] = {}
         kind_durations: dict[ProfileEventKind, float] = {}
@@ -909,6 +948,8 @@ class ProfileStore:
             total_duration += ev.duration
             total_cpu_time += ev.cpu_time
             total_samples += ev.sample_count
+            total_gc_time += ev.gc_time
+            total_gc_count += ev.gc_count
             if slowest_event is None or ev.duration > slowest_event.duration:
                 slowest_event = ev
             kind_counts[ev.kind] = kind_counts.get(ev.kind, 0) + 1
@@ -934,6 +975,8 @@ class ProfileStore:
             library_time=library_time,
             slowest_event=slowest_event,
             hotspots=hotspots,
+            total_gc_time=total_gc_time,
+            total_gc_count=total_gc_count,
         )
 
         summary = ProfileSummary(
@@ -948,6 +991,8 @@ class ProfileStore:
             by_kind=by_kind,
             hotspots=hotspots,
             takeaway=takeaway,
+            total_gc_time=total_gc_time,
+            total_gc_count=total_gc_count,
         )
 
         with self._lock:
@@ -966,6 +1011,12 @@ class ProfileStore:
             f"  Active time     : {format_duration(summary.total_duration)} "
             f"(CPU: {format_duration(summary.total_cpu_time)})",
         ]
+
+        if summary.total_gc_count > 0:
+            lines.append(
+                f"  GC pauses       : {format_duration(summary.total_gc_time)} "
+                f"({summary.total_gc_count} collection(s))"
+            )
 
         tracked = summary.app_time + summary.await_time + summary.library_time
         if tracked > 0:

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import gc
 import os
 import sys
 import tempfile
+import threading
+import time
 import webbrowser
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
@@ -40,6 +43,45 @@ _finalized: bool = False
 _active_shiny_profiler: contextvars.ContextVar[Profiler | None] = (
     contextvars.ContextVar("shiny_active_profiler", default=None)
 )
+
+_gc_lock = threading.Lock()
+_gc_active_count = 0
+_gc_start_stack: list[float] = []
+_gc_total_time = 0.0
+_gc_total_collections = 0
+
+
+def _gc_callback(phase: str, _info: dict[str, int]) -> None:
+    global _gc_total_time, _gc_total_collections
+    now = time.perf_counter()
+    if phase == "start":
+        _gc_start_stack.append(now)
+    elif phase == "stop" and _gc_start_stack:
+        started = _gc_start_stack.pop()
+        _gc_total_time += max(0.0, now - started)
+        _gc_total_collections += 1
+
+
+def _acquire_gc_tracker() -> tuple[float, int]:
+    global _gc_active_count
+    with _gc_lock:
+        if _gc_active_count == 0 and _gc_callback not in gc.callbacks:
+            gc.callbacks.append(_gc_callback)
+        _gc_active_count += 1
+        return (_gc_total_time, _gc_total_collections)
+
+
+def _release_gc_tracker(start_time: float, start_count: int) -> tuple[float, int]:
+    global _gc_active_count
+    with _gc_lock:
+        elapsed = max(0.0, _gc_total_time - start_time)
+        count = max(0, _gc_total_collections - start_count)
+        _gc_active_count = max(0, _gc_active_count - 1)
+        if _gc_active_count == 0:
+            _gc_start_stack.clear()
+            if _gc_callback in gc.callbacks:
+                gc.callbacks.remove(_gc_callback)
+        return (elapsed, count)
 
 
 def is_profiling_enabled() -> bool:
@@ -115,17 +157,27 @@ def reset_profiler_store() -> None:
 
 
 class _ProfilerHandle:
-    __slots__ = ("profiler", "shiny_token", "stale_token")
+    __slots__ = (
+        "profiler",
+        "shiny_token",
+        "stale_token",
+        "gc_start_time",
+        "gc_start_count",
+    )
 
     def __init__(
         self,
         profiler: Profiler,
         shiny_token: contextvars.Token[Profiler | None],
         stale_token: contextvars.Token[Any] | None,
+        gc_start_time: float,
+        gc_start_count: int,
     ) -> None:
         self.profiler = profiler
         self.shiny_token = shiny_token
         self.stale_token = stale_token
+        self.gc_start_time = gc_start_time
+        self.gc_start_count = gc_start_count
 
 
 def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
@@ -161,9 +213,14 @@ def _try_start_profiler(target_description: str) -> _ProfilerHandle | None:
             active_profiler_context_var.reset(stale_token)
         return None
 
+    gc_start_time, gc_start_count = _acquire_gc_tracker()
     shiny_token = _active_shiny_profiler.set(profiler)
     return _ProfilerHandle(
-        profiler=profiler, shiny_token=shiny_token, stale_token=stale_token
+        profiler=profiler,
+        shiny_token=shiny_token,
+        stale_token=stale_token,
+        gc_start_time=gc_start_time,
+        gc_start_count=gc_start_count,
     )
 
 
@@ -175,11 +232,16 @@ def _finish_profiler(
     trigger: str | None = None,
 ) -> ProfileEvent | None:
     session = None
+    gc_time = 0.0
+    gc_count = 0
     try:
         session = handle.profiler.stop()
     except RuntimeError:
         return None
     finally:
+        gc_time, gc_count = _release_gc_tracker(
+            handle.gc_start_time, handle.gc_start_count
+        )
         _active_shiny_profiler.reset(handle.shiny_token)
         if handle.stale_token is not None:
             from pyinstrument.stack_sampler import active_profiler_context_var
@@ -187,7 +249,12 @@ def _finish_profiler(
             active_profiler_context_var.reset(handle.stale_token)
 
     return get_profiler_store().record(
-        kind=kind, label=label, session=session, trigger=trigger
+        kind=kind,
+        label=label,
+        session=session,
+        trigger=trigger,
+        gc_time=gc_time,
+        gc_count=gc_count,
     )
 
 

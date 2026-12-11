@@ -522,3 +522,28 @@ def test_source_profiles_track_exact_executing_lines(tmp_path: Path) -> None:
     standalone = build_dashboard_html(store, standalone=True, app_name="src.py")
     assert "Source Code Timing" in standalone
     assert "line_timing_helper.py" in standalone
+
+
+def test_gc_pauses_tracked_and_callback_cleaned_up() -> None:
+    import gc
+
+    set_profiling_enabled(True)
+    callbacks_before = len(gc.callbacks)
+
+    with profile_sync("effect", "reactive.effect gc_work"):
+        junk = [[i] for i in range(5_000)]
+        del junk
+        gc.collect()
+
+    assert len(gc.callbacks) == callbacks_before
+
+    store = get_profiler_store()
+    events = store.events()
+    assert len(events) == 1
+    assert events[0].gc_count >= 1
+    assert events[0].gc_time >= 0.0
+
+    summary = store.summarize()
+    assert summary.total_gc_count >= 1
+    assert "GC pauses" in store.format_terminal_summary()
+    assert summary.to_dict()["total_gc_count"] >= 1
