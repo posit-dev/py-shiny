@@ -10,26 +10,15 @@ chat.ui()
 
 @reactive.effect
 async def _():
-    await chat.append_message_stream(("FIRST ", "FIRST ", "FIRST"))
-
-
-@reactive.effect
-async def _():
+    # Finish each stream before appending the next message.
+    async with chat.message_stream_context() as stream:
+        for chunk in ("FIRST ", "FIRST ", "FIRST"):
+            await stream.append(chunk)
     await chat.append_message("SECOND SECOND SECOND")
-
-
-@reactive.effect
-async def _():
-    await chat.append_message_stream(("THIRD ", "THIRD ", "THIRD"))
-
-
-@reactive.effect
-async def _():
+    async with chat.message_stream_context() as stream:
+        for chunk in ("THIRD ", "THIRD ", "THIRD"):
+            await stream.append(chunk)
     await chat.append_message("FOURTH FOURTH FOURTH")
-
-
-@reactive.effect
-async def _():
     await chat.append_message_stream(("FIFTH ", "FIFTH ", "FIFTH"))
 
 

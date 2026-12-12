@@ -3,11 +3,11 @@ from shiny.express import render, ui
 # Set some Shiny page options
 ui.page_opts(title="Hello Chat")
 
-# Create a chat instance, with an initial message
+# Create a chat instance
 chat = ui.Chat(id="chat")
 
 # Display the chat
-chat.ui(messages=["Hello! How can I help you today?"])
+chat.ui(greeting="Hello! How can I help you today?")
 
 
 # Define a callback to run when the user submits a message
