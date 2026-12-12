@@ -12,4 +12,4 @@ def test_validate_chat_basic(page: Page, local_app: ShinyAppProc) -> None:
     chat = controller.Chat(page, "chat")
 
     expect(chat.loc).to_be_visible(timeout=30 * 1000)
-    chat.expect_latest_message("A starting message", timeout=30 * 1000)
+    chat.expect_greeting("A starting message", timeout=30 * 1000)
