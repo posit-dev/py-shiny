@@ -83,19 +83,21 @@ def wheel_names(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     # Build from a copy rather than the repo itself: setuptools writes to a
     # `build/` directory beside the sources, so building in place both litters
     # the working tree and races when pytest-xdist runs this fixture in several
-    # workers at once. `__pycache__` is copied along deliberately -- the wheel
-    # must not pick it up, and that is one of the things under test.
+    # workers at once. Skip live caches because other workers can rename
+    # temporary bytecode files while copytree is reading them.
     src.mkdir()
-    shutil.copytree(PACKAGE_DIR, src / "shiny", symlinks=True)
+    shutil.copytree(
+        PACKAGE_DIR,
+        dst=src / "shiny",
+        symlinks=True,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md"):
         shutil.copyfile(REPO_ROOT / name, src / name)
 
-    # Plant bytecode so `test_bytecode_is_not_shipped_in_the_wheel` has
-    # something to catch. A real `__pycache__` only exists once something has
-    # imported `shiny` from the source tree, which makes the guard fire or not
-    # depending on what else ran first.
+    # Keep testing bytecode exclusion with a cache private to this build.
     pycache = src / "shiny" / "__pycache__"
-    pycache.mkdir(exist_ok=True)
+    pycache.mkdir()
     (pycache / "_packaging_test_sentinel.cpython-000.pyc").write_bytes(b"")
 
     result = subprocess.run(
