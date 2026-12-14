@@ -12,20 +12,21 @@ def test_validate_chat_basic(page: Page, local_app: ShinyAppProc) -> None:
 
     # Verify starting state
     expect(chat.loc).to_be_visible(timeout=30 * 1000)
-    initial_message = "Hello! How can I help you today?"
-    chat.expect_latest_message(initial_message, timeout=30 * 1000)
+    greeting = "Hello! How can I help you today?"
+    chat.expect_greeting(greeting, timeout=30 * 1000)
 
     # Verify user input is empty and input button / enter is disabled
     chat.expect_user_input("")
     expect(chat.loc_input_button).to_be_disabled()
     chat.send_user_input(method="enter")
-    chat.expect_latest_message(initial_message)
+    chat.expect_greeting(greeting)
+    chat.expect_messages("")
 
     # Verify user input can be entered, inserted, sent, and cleared
     user_message = "I need help with something"
     chat.set_user_input(user_message)
     expect(chat.loc_input_button).to_be_enabled()
-    chat.expect_latest_message(initial_message)
+    chat.expect_greeting(greeting)
     chat.send_user_input(method="enter")
     chat.expect_latest_message(f"You said: {user_message}")
     chat.expect_user_input("")

@@ -1,6 +1,7 @@
 import ipyleaflet as ipyl  # pyright: ignore[reportMissingTypeStubs]
 import pandas as pd
 import plotly.express as px  # pyright: ignore[reportMissingTypeStubs]
+from shinychat import chat_greeting
 from shinywidgets import render_plotly, render_widget
 
 from shiny import reactive, render
@@ -21,7 +22,7 @@ with ui.hold() as map_ui:
 
 chat = ui.Chat(id="chat")
 
-chat.ui(messages=[map_ui])
+chat.ui(greeting=chat_greeting(map_ui, persistent=True))
 
 with ui.hold() as df_1:
 
