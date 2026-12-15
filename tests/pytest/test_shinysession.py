@@ -12,6 +12,7 @@ import uuid
 from types import MappingProxyType
 from typing import Any, AsyncGenerator, Callable, Mapping, NamedTuple, TypedDict, cast
 
+import meteorjson
 import numpy as np
 import orjson
 import pandas as pd
@@ -210,6 +211,17 @@ async def test_send_message_non_finite_floats_are_null():
 @pytest.mark.asyncio
 async def test_send_message_embeds_pre_encoded_json():
     text = await sent_text(
+        {"values": {"df": {"data": meteorjson.Fragment(b'[[1,"a"],[2,"b"]]')}}}
+    )
+
+    assert strict_json_loads(text) == {"values": {"df": {"data": [[1, "a"], [2, "b"]]}}}
+
+
+@pytest.mark.asyncio
+async def test_send_message_embeds_pre_encoded_json_from_orjson_too():
+    # Compat: code that still constructs an `orjson.Fragment` (migrating from
+    # `orjson`, or an unmigrated dependency such as py-shinywidgets) keeps working.
+    text = await sent_text(
         {"values": {"df": {"data": orjson.Fragment(b'[[1,"a"],[2,"b"]]')}}}
     )
 
@@ -255,7 +267,7 @@ async def test_send_message_int_beyond_64_bits_raises():
 )
 @pytest.mark.asyncio
 async def test_send_message_pandas_timestamp(value: object, want: object):
-    # e.g. `ui.update_text(value=df["date"].max())`; a `datetime` subclass `orjson`
+    # e.g. `ui.update_text(value=df["date"].max())`; a `datetime` subclass `meteorjson`
     # rejects
     text = await sent_text({"custom": {"x": value}})
 
@@ -299,7 +311,9 @@ class StrColor(str, enum.Enum):
     ],
 )
 @pytest.mark.asyncio
-async def test_send_message_values_orjson_needs_help_with(value: object, want: object):
+async def test_send_message_values_meteorjson_needs_help_with(
+    value: object, want: object
+):
     text = await sent_text({"custom": {"x": value}})
 
     assert strict_json_loads(text) == {"custom": {"x": want}}
@@ -402,8 +416,8 @@ async def test_send_custom_message_that_cant_be_encoded_raises_naming_its_type()
         "Can't send custom message 'my-type' to the browser: "
         "Object of type ndarray is not JSON serializable"
     )
-    # orjson's error stays in the traceback
-    assert isinstance(excinfo.value.__cause__, orjson.JSONEncodeError)
+    # meteorjson's error stays in the traceback
+    assert isinstance(excinfo.value.__cause__, meteorjson.JSONEncodeError)
     assert conn.sent == []
 
 
@@ -436,21 +450,27 @@ async def test_sync_message_that_cant_be_encoded_raises_at_the_caller():
     ids=["str subclass", "int", "float", "bool", "None"],
 )
 @pytest.mark.asyncio
-async def test_send_message_keys_orjson_rejects_beside_pre_encoded_json(
+async def test_send_message_keys_meteorjson_rejects_beside_pre_encoded_json(
     key: object, want_key: str, monkeypatch: pytest.MonkeyPatch
 ):
-    # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
-    # key. The rows must never be decoded.
-    loads = orjson.loads
+    # Output ids are `ResolvedId`, a `str` subclass that plain `meteorjson` rejects as
+    # a key. The rows must never be decoded.
+    loads = meteorjson.loads
     decoded: list[object] = []
 
     def recording_loads(data: bytes | str) -> object:
         decoded.append(data)
         return loads(data)
 
-    monkeypatch.setattr(orjson, "loads", recording_loads)
+    monkeypatch.setattr(meteorjson, "loads", recording_loads)
     text = await sent_text(
-        {"values": {key: "a", "rows": orjson.Fragment(b"[[1]]"), "nan": float("nan")}}
+        {
+            "values": {
+                key: "a",
+                "rows": meteorjson.Fragment(b"[[1]]"),
+                "nan": float("nan"),
+            }
+        }
     )
     monkeypatch.undo()
 
@@ -474,8 +494,8 @@ BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
 
 @pytest.mark.asyncio
 async def test_queued_outputs_with_resolved_id_keys():
-    # Output ids are `ResolvedId`, a `str` subclass that plain `orjson` rejects as a
-    # key, which would leave out every output
+    # Output ids are `ResolvedId`, a `str` subclass that plain `meteorjson` rejects as
+    # a key, which would leave out every output
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     omq = sess._outbound_message_queues
@@ -555,7 +575,7 @@ async def test_send_custom_message_fragment_must_be_utf8():
     sess = App(ui.TagList(), None)._create_session(conn)
 
     with pytest.raises(UnicodeDecodeError):
-        await sess.send_custom_message("x", orjson.Fragment(b'"caf\xe9"'))
+        await sess.send_custom_message("x", meteorjson.Fragment(b'"caf\xe9"'))
 
     assert conn.sent == []
 
@@ -564,10 +584,43 @@ async def test_send_custom_message_fragment_must_be_utf8():
 async def test_send_custom_message_embeds_fragment_as_object():
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
-    await sess.send_custom_message("x", orjson.Fragment(b'{"a":[1,2]}'))
+    await sess.send_custom_message("x", meteorjson.Fragment(b'{"a":[1,2]}'))
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_accepts_orjson_fragment_top_level():
+    # Compat: an `orjson.Fragment` passed as the whole message is accepted too, even
+    # though `MappingOrFragment` only names `meteorjson.Fragment` in its type.
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    await sess.send_custom_message("x", orjson.Fragment(b'{"a":[1,2]}'))  # type: ignore
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
+
+
+@pytest.mark.asyncio
+async def test_send_custom_message_accepts_orjson_fragment_nested():
+    # Compat: an `orjson.Fragment` nested inside a dict and a list is accepted too.
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    await sess.send_custom_message(
+        "x",
+        {
+            "rows": orjson.Fragment(b"[[1],[2]]"),
+            "items": [orjson.Fragment(b'{"n":1}'), 2],
+        },
+    )
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {
+        "custom": {
+            "x": {"rows": [[1], [2]], "items": [{"n": 1}, 2]},
+        }
+    }
 
 
 @pytest.mark.asyncio
@@ -620,13 +673,13 @@ async def test_send_message_read_only_mapping_in_an_input_update():
 
 @pytest.mark.asyncio
 async def test_send_input_message_accepts_any_mapping_or_fragment():
-    # Pyright checks that a `TypedDict` and an `orjson.Fragment` are accepted
+    # Pyright checks that a `TypedDict` and a `meteorjson.Fragment` are accepted
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     typed: CountMessage = {"id": "a", "n": 1}
 
     sess.send_input_message("a", typed)
-    sess.send_input_message("b", orjson.Fragment(b'{"value":2}'))
+    sess.send_input_message("b", meteorjson.Fragment(b'{"value":2}'))
     await sess._send_queued_outputs()
 
     (text,) = conn.sent
@@ -641,6 +694,24 @@ async def test_send_input_message_accepts_any_mapping_or_fragment():
 
 
 @pytest.mark.asyncio
+async def test_send_input_message_accepts_orjson_fragment_too():
+    # Compat: an `orjson.Fragment` is accepted too, even though `MappingOrFragment`
+    # only names `meteorjson.Fragment` in its type.
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    sess.send_input_message("b", orjson.Fragment(b'{"value":2}'))  # type: ignore
+    await sess._send_queued_outputs()
+
+    (text,) = conn.sent
+    assert strict_json_loads(text) == {
+        "values": {},
+        "errors": {},
+        "inputMessages": [{"id": "b", "message": {"value": 2}}],
+    }
+
+
+@pytest.mark.asyncio
 async def test_set_message_handler_accepts_any_return_type():
     # Pyright checks that these handlers are accepted; the browser gets their values
     conn = RecordingConnection()
@@ -649,8 +720,8 @@ async def test_set_message_handler_accepts_any_return_type():
     def numpy_number() -> np.int64:
         return np.int64(1)
 
-    async def fragment() -> orjson.Fragment:
-        return orjson.Fragment(b"[2]")
+    async def fragment() -> meteorjson.Fragment:
+        return meteorjson.Fragment(b"[2]")
 
     def nothing() -> None:
         return None
@@ -665,6 +736,35 @@ async def test_set_message_handler_accepts_any_return_type():
         {"response": {"tag": 0, "value": 1}},
         {"response": {"tag": 1, "value": [2]}},
         {"response": {"tag": 2, "value": None}},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_set_message_handler_return_value_accepts_orjson_fragment_too():
+    # Compat: a handler may still return an `orjson.Fragment`, top-level or nested
+    # in a dict/list, e.g. an unmigrated dependency such as py-shinywidgets.
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+
+    def top_level() -> object:
+        return orjson.Fragment(b"[2]")
+
+    def nested() -> object:
+        return {"rows": orjson.Fragment(b"[[1],[2]]"), "items": [orjson.Fragment(b"3")]}
+
+    sess.set_message_handler("top_level", top_level)
+    sess.set_message_handler("nested", nested)
+    for tag, method in enumerate(["top_level", "nested"]):
+        await sess._dispatch({"method": method, "args": [], "tag": tag})
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"response": {"tag": 0, "value": [2]}},
+        {
+            "response": {
+                "tag": 1,
+                "value": {"rows": [[1], [2]], "items": [3]},
+            }
+        },
     ]
 
 

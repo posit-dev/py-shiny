@@ -5,6 +5,12 @@ All notable changes to Shiny for Python will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Improvements
+
+* Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). No code changes are needed: an `orjson.Fragment` passed to Shiny still works. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
+
 ## [1.10.1] - 2026-12-11
 
 ### Bug fixes

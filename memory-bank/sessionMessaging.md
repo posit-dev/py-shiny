@@ -145,7 +145,7 @@ session ids get a 404.
 ## Server -> client messages
 
 All of them go through `AppSession._send_message` (async) or
-`_send_message_sync`. Both encode with `encode_message()`, which uses `orjson`
+`_send_message_sync`. Both encode with `encode_message()`, which uses `meteorjson`
 and raises a `TypeError` naming the message's keys for values it can't encode
 (see Pitfalls), then hand the text to `_send_text()` (logs `SEND:` when
 `debug=True`, escaping characters the console can't show). The sync version
@@ -327,44 +327,51 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Hidden-by-default outputs.** An output only renders after the client
   reports `.clientdata_output_<id>_hidden = False`. Server-only tests with
   `MockConnection` have to send that input, or pass `suspend_when_hidden=False`.
-- **One JSON encoder, no fallback.** `encode_value()` uses `orjson`: `NaN` and
-  `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
-  encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
-  rows) is embedded as it is. Values `orjson` rejects go through the
-  `orjson_default()` hook: number types (`numpy.int64`, `numpy.float64`) become
-  `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
-  `numpy.float64` `NaN` also becomes `null`; named tuples become lists;
-  `datetime`/`date`/`time` subclasses (pandas' `Timestamp`, which `orjson`
-  rejects) become ISO strings, and pandas' `NaT` becomes `null`.
-  Iterables are deliberately not turned into lists, which would send a pandas
-  `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
-  keys that are not exactly `str` (output ids are `ResolvedId`; pandas'
-  `value_counts().to_dict()` has `int` keys) are written as `json` writes them,
-  in the same single call. It costs about 1.7x on messages with many dict keys,
-  still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
-  a `NaN` key becomes `"null"`). There is deliberately no stdlib `json`
-  fallback: what `orjson` still rejects is either unencodable (a `set`, a
-  `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
-  rounds anyway; strings with lone surrogates, which aren't valid Unicode).
-  Values from app code are encoded where they're handed over, by
-  `encode_or_raise()`, so a failure is raised in the context that produced the
-  value, with a `TypeError` naming it: `OutBoundMessageQueues.set_value()` runs
-  inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
-  becomes that output's error (other outputs and the session are unaffected)
-  and the span records it, and
+- **One JSON encoder, no fallback.** `encode_value()` uses `meteorjson` (Trail of
+  Bits' API-compatible, actively maintained fork of `orjson` 3.13.0; see #2678).
+  On Pyodide (Shinylive), which has no `meteorjson` build, it's Pyodide's
+  bundled `orjson` instead: always import JSON functionality
+  from `shiny/_json.py`, which picks the library. `NaN` and `Infinity` become `null`,
+  `datetime`/dataclass/`Enum`/`UUID` values are encoded, and a
+  `meteorjson.Fragment` (already-encoded JSON, e.g. a data frame's rows) is
+  embedded as it is. Values `meteorjson` rejects go through the
+  `meteorjson_default()` hook: an `orjson.Fragment` (code that still
+  constructs one, e.g. an unmigrated dependency) is converted to a
+  `meteorjson.Fragment` holding the same bytes; number types (`numpy.int64`,
+  `numpy.float64`) become `int`/`float`, like Jupyter's `json_default` (which
+  shinywidgets copies), so a `numpy.float64` `NaN` also becomes `null`; named
+  tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
+  `Timestamp`, which `meteorjson` rejects) become ISO strings, and pandas'
+  `NaT` becomes `null`. Iterables are deliberately not turned into lists, which
+  would send a pandas `DataFrame` as its column names. `meteorjson.OPT_NON_STR_KEYS`
+  is always on, so keys that are not exactly `str` (output ids are
+  `ResolvedId`; pandas' `value_counts().to_dict()` has `int` keys) are written
+  as `json` writes them, in the same single call. It costs about 1.7x on
+  messages with many dict keys, still well ahead of `json`; only float keys
+  differ in text (`1e-7` vs `1e-07`, a `NaN` key becomes `"null"`). There is
+  deliberately no stdlib `json` fallback: what `meteorjson` still rejects is
+  either unencodable (a `set`, a `DataFrame`) or not worth sending (ints beyond
+  64 bits, which the browser rounds anyway; strings with lone surrogates,
+  which aren't valid Unicode). Values from app code are encoded where they're
+  handed over, by `encode_or_raise()`, so a failure is raised in the context
+  that produced the value, with a `TypeError` naming it:
+  `OutBoundMessageQueues.set_value()` runs inside `output_obs`'s `try` and its
+  OpenTelemetry span, so a bad output value becomes that output's error (other
+  outputs and the session are unaffected) and the span records it, and
   `send_custom_message()`, `add_input_message()` (behind `ui.update_*()`),
   and every `_send_message_sync()` caller (notifications, modals, progress,
   toasts, insert/remove UI) raise at their caller (so in an Effect they close
   the session like any other Effect error). A `set_message_handler()`
   handler's return value is encoded inside `_dispatch()`'s `try`, so one that
   can't be sent becomes an error response to that request. `values` and the
-  queued input updates therefore hold `orjson.Fragment`s; `test_values` keeps
-  the raw values for snapshots. The `TypeError` chains `orjson`'s error as
-  its cause (`orjson` doesn't say where in the value it failed).
+  queued input updates therefore hold `meteorjson.Fragment`s; `test_values`
+  keeps the raw values for snapshots. The `TypeError` chains `meteorjson`'s
+  error as its cause (`meteorjson` doesn't say where in the value it failed).
   Code that reads a value with a `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
-  `decode_fragments()`. Don't hand a `Fragment` to anything but
-  `encode_value()` or `orjson.dumps()`.
+  `decode_fragments()`, which accepts an `orjson.Fragment` too. Don't hand a
+  `Fragment` to anything but `encode_value()`, `decode_fragments()`, or
+  `meteorjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and send errors end up in the
   ignored future, not raised at the call site. Encoding errors are the

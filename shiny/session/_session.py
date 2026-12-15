@@ -35,7 +35,6 @@ from typing import (
     overload,
 )
 
-import orjson
 from htmltools import TagChild, TagList
 from opentelemetry.context import Context as OtelContext
 from opentelemetry.trace import Span, Status, StatusCode, set_span_in_context
@@ -48,7 +47,7 @@ from starlette.responses import (
 )
 from starlette.types import ASGIApp
 
-from .. import _utils, reactive, render
+from .. import _json, _utils, reactive, render
 from .._connection import Connection, ConnectionClosed
 from .._deprecated import warn_deprecated
 from .._docstring import add_example
@@ -185,12 +184,12 @@ class QueuedInputMessage(TypedDict):
     """An update to an input, encoded when it was queued."""
 
     id: str
-    message: orjson.Fragment
+    message: _json.Fragment
 
 
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
-        self.values: dict[str, orjson.Fragment | None] = {}
+        self.values: dict[str, _json.Fragment | None] = {}
         self.errors: dict[str, OutputErrorMessage] = {}
         self.input_messages: list[QueuedInputMessage] = []
 
@@ -233,7 +232,7 @@ class OutBoundMessageQueues:
         """
         Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
         """
-        self.values[id] = orjson.Fragment(
+        self.values[id] = _json.Fragment(
             encode_or_raise(value, what=f"the value of output '{id}'")
         )
         # remove from self.errors
@@ -278,7 +277,7 @@ class OutBoundMessageQueues:
         """
         Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
         """
-        encoded = orjson.Fragment(
+        encoded = _json.Fragment(
             encode_or_raise(message, what=f"the update to input '{id}'")
         )
         self.input_messages.append({"id": id, "message": encoded})
@@ -670,12 +669,13 @@ class Session(ABC):
         message
             The message to send. If it holds a value that can't be sent as JSON (such
             as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
-            To send JSON you've already encoded, pass it as an
-            ``orjson.Fragment``: it's embedded in the message as-is instead of being
-            encoded again, and the JavaScript handler receives the parsed object.
-            It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
-            it isn't otherwise validated: invalid JSON is only caught by the browser,
-            which drops the message.
+            To send JSON you've already encoded, pass it as a
+            ``meteorjson.Fragment`` (an ``orjson.Fragment`` is accepted too): it's
+            embedded in the message as-is instead of being encoded again, and the
+            JavaScript handler receives the parsed object. It must be UTF-8 (``bytes``
+            that aren't raise ``UnicodeDecodeError``), but it isn't otherwise
+            validated: invalid JSON is only caught by the browser, which drops the
+            message.
 
         Note
         ----
@@ -862,8 +862,8 @@ class Session(ABC):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | _json.Fragment]
+            | Callable[..., Awaitable[object | _json.Fragment]]
             | None
         ),
         *,
@@ -896,10 +896,10 @@ class Session(ABC):
             The handler function to be called when the client makes a message for the
             given name.  The handler function should take any number of arguments that
             are provided by the client and return a JSON-serializable object. To
-            return JSON you've already encoded, wrap it in an ``orjson.Fragment``:
-            it's embedded in the response as-is, and the client's ``makeRequest()``
-            receives the parsed value. A value that can't be sent is answered with an
-            error.
+            return JSON you've already encoded, wrap it in a ``meteorjson.Fragment``
+            (an ``orjson.Fragment`` is accepted too): it's embedded in the response
+            as-is, and the client's ``makeRequest()`` receives the parsed value. A
+            value that can't be sent is answered with an error.
 
             If the value is `None`, then the handler at `name` will be removed.
         _handler_session
@@ -1148,7 +1148,7 @@ class AppSession(Session):
         self._output_flush_again: bool = False
         self._message_handlers: dict[
             str,
-            tuple[Callable[..., Awaitable[object | orjson.Fragment]], Session],
+            tuple[Callable[..., Awaitable[object | _json.Fragment]], Session],
         ] = {}
         """
         Dictionary of message handlers for the session.
@@ -1508,7 +1508,7 @@ class AppSession(Session):
                 value = await async_func(*message["args"])
             # Encode here, so a value that can't be sent becomes an error response
             # instead of closing the session and leaving the request unanswered
-            response = orjson.Fragment(
+            response = _json.Fragment(
                 encode_or_raise(value, what=f"the response to '{message['method']}'")
             )
         except Exception as e:
@@ -1782,7 +1782,7 @@ class AppSession(Session):
             return PlainTextResponse(f"Invalid format requested: {fmt}", 400)
 
         # `sortC`: R uses this to choose radix (C-locale) vs locale-aware key
-        # sorting. orjson always sorts keys by code point (equivalent to R's
+        # sorting. meteorjson always sorts keys by code point (equivalent to R's
         # radix) and has no locale-aware collation, so this is a no-op here -- but
         # it is validated the same way R does ("1" or not supplied).
         sort_c = request.query_params.get("sortC")
@@ -1804,7 +1804,7 @@ class AppSession(Session):
             want_output=want["output"],
             want_export=want["export"],
         )
-        body = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+        body = _json.dumps(payload, option=_json.OPT_SORT_KEYS)
         return Response(content=body, media_type="application/json")
 
     async def _build_test_snapshot(
@@ -1885,7 +1885,7 @@ class AppSession(Session):
         type: str,
         message: MappingOrFragment,
     ) -> None:
-        encoded = orjson.Fragment(
+        encoded = _json.Fragment(
             encode_or_raise(message, what=f"custom message '{type}'")
         )
         await self._send_message({"custom": {type: encoded}})
@@ -2258,8 +2258,8 @@ class AppSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | _json.Fragment]
+            | Callable[..., Awaitable[object | _json.Fragment]]
             | None
         ),
         *,
@@ -2497,8 +2497,8 @@ class SessionProxy(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | _json.Fragment]
+            | Callable[..., Awaitable[object | _json.Fragment]]
             | None
         ),
         *,
@@ -2584,7 +2584,7 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
     """
     `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
     that names `what` couldn't be sent (e.g. "the value of output 'plot'"). The
-    `orjson` error is kept as its cause, so the traceback also shows the `default=`
+    `meteorjson` error is kept as its cause, so the traceback also shows the `default=`
     hook's own error (e.g. from a value's `isoformat()`).
 
     Encoding where the value is handed over, rather than when the message is sent,
@@ -2594,33 +2594,37 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
     """
     try:
         return encode_value(value)
-    except orjson.JSONEncodeError as e:
-        # `orjson` keeps the `default=` hook's clearer message as the cause
+    except _json.JSONEncodeError as e:
+        # `meteorjson` keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
         raise TypeError(f"Can't send {what} to the browser: {reason}") from e
 
 
 def encode_value(value: object) -> bytes:
     """
-    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
+    JSON-encode a value with `meteorjson`, raising `meteorjson.JSONEncodeError` (a
     `TypeError`) if it can't be encoded.
 
-    `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
+    `meteorjson` is several times faster than `json` and embeds `meteorjson.Fragment` values
     (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
     (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
+    are written as `json` writes them. `meteorjson` rejects integers beyond 64 bits (the
     browser would round them anyway) and strings with lone surrogates.
     """
-    return orjson.dumps(
+    return _json.dumps(
         value,
-        default=orjson_default,
-        option=orjson.OPT_NON_STR_KEYS,
+        default=meteorjson_default,
+        option=_json.OPT_NON_STR_KEYS,
     )
 
 
-def orjson_default(value: object) -> object:
+def meteorjson_default(value: object) -> object:
     """
-    `orjson.dumps(default=)` hook for values `orjson` rejects.
+    `meteorjson.dumps(default=)` hook for values `meteorjson` rejects.
+
+    An `orjson.Fragment` is converted to a `meteorjson.Fragment` holding the same
+    bytes, so code that still constructs one (migrating from `orjson`, or an
+    unmigrated dependency such as py-shinywidgets) keeps working.
 
     Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
     as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
@@ -2631,15 +2635,20 @@ def orjson_default(value: object) -> object:
     Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
     isn't a number type, becomes `bool`.
     """
-    # Look numpy up rather than import it: it's optional, and a value can only be a
-    # `numpy.bool_` if numpy is already imported
+    # Look numpy/orjson up rather than import them: both are optional, and a value
+    # can only be a `numpy.bool_`/`orjson.Fragment` if the library is already
+    # imported (an `orjson.Fragment` can only be constructed by code that imported
+    # orjson to do so).
+    orjson = sys.modules.get("orjson")
+    if orjson is not None and isinstance(value, orjson.Fragment):
+        return _json.Fragment(orjson.dumps(value))
     numpy = sys.modules.get("numpy")
     if numpy is not None and isinstance(value, numpy.bool_):
         return bool(value)
     if isinstance(value, numbers.Integral):
         return int(value)
     if isinstance(value, numbers.Real):
-        # `orjson` sends `NaN` and infinities as `null`
+        # `meteorjson` sends `NaN` and infinities as `null`
         return float(value)
     if isinstance(value, tuple):
         return list(cast("tuple[object, ...]", value))
@@ -2649,7 +2658,7 @@ def orjson_default(value: object) -> object:
             return None
         return value.isoformat()
     if isinstance(value, Mapping):
-        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
+        # e.g. a `MappingProxyType`; `meteorjson` only takes `dict`s
         return dict(cast("Mapping[object, object]", value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
@@ -2666,12 +2675,16 @@ def _print_debug(text: str) -> None:
 
 def decode_fragments(value: object) -> object:
     """
-    Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
-    the Python objects it encodes, for code that needs to read them (e.g. a data frame's
-    rows given to a `snapshot_preprocess()` function).
+    Replace each `meteorjson.Fragment` (or `orjson.Fragment`) in `value` (and its
+    nested `dict`s and `list`s) with the Python objects it encodes, for code that
+    needs to read them (e.g. a data frame's rows given to a `snapshot_preprocess()`
+    function).
     """
-    if isinstance(value, orjson.Fragment):
-        return orjson.loads(orjson.dumps(value))
+    if isinstance(value, _json.Fragment):
+        return _json.loads(_json.dumps(value))
+    orjson = sys.modules.get("orjson")
+    if orjson is not None and isinstance(value, orjson.Fragment):
+        return _json.loads(orjson.dumps(value))
     if isinstance(value, dict):
         items = cast("dict[object, object]", value)
         return {key: decode_fragments(v) for key, v in items.items()}
@@ -2693,13 +2706,13 @@ def _snapshot_safe_value(value: Any) -> Any:
     """
     Coerce a value into something JSON-serializable for a test snapshot.
 
-    Best-effort: values that orjson cannot encode are stringified via
+    Best-effort: values that meteorjson cannot encode are stringified via
     `default=str`. If serialization still fails (e.g. `str()` raises), a visible,
     non-fatal marker is returned so a single bad value never fails the whole
     snapshot.
     """
     try:
-        return orjson.loads(orjson.dumps(value, default=str))
+        return _json.loads(_json.dumps(value, default=str))
     except Exception as e:
         return {"__shiny_serialization_error__": str(e)}
 

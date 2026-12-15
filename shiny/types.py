@@ -31,9 +31,9 @@ from typing import (
     Union,
 )
 
-import orjson
 from htmltools import TagChild
 
+from . import _json
 from ._docstring import add_example
 from ._typing_extensions import NotRequired, TypedDict
 
@@ -405,9 +405,10 @@ Jsonifiable = Union[
 
 JsonifiableDict = Dict[str, Jsonifiable]
 
-MappingOrFragment = Union[Mapping[str, object], orjson.Fragment]
+MappingOrFragment = Union[Mapping[str, object], _json.Fragment]
 """
 A message to send to the browser: a mapping with `str` keys, or JSON that is already
-encoded, wrapped in an `orjson.Fragment`. A `Fragment` is embedded in the message as-is,
-so it isn't encoded again, and the browser receives the parsed value.
+encoded, wrapped in a `meteorjson.Fragment` (an `orjson.Fragment` is accepted too, and
+is the one to use on Pyodide, e.g. in Shinylive). A `Fragment` is embedded in the
+message as-is, so it isn't encoded again, and the browser receives the parsed value.
 """

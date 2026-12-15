@@ -5,8 +5,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, List, SupportsIndex, TypedDict, cast
 
 import narwhals.stable.v1 as nw
-import orjson
 
+from ... import _json
 from ..._typing_extensions import TypeIs
 from ...session import Session, require_active_session
 from ...types import Jsonifiable, JsonifiableDict, ListOrTuple
@@ -246,10 +246,10 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     # * This would allow for a single column to be serialized in a single operation
     #   * This would allow for each column to capture the `"html"` type hint properly
     #     for object and unknown columns. Currently, there is no way to determine which
-    #     cells are HTML-like during orjson serialization.
+    #     cells are HTML-like during meteorjson serialization.
 
     # Faster than `data.rows()` for tall frames, and pandas' nullable dtypes stay
-    # Python scalars (`itertuples()` yields numpy scalars, which orjson can't encode).
+    # Python scalars (`itertuples()` yields numpy scalars, which meteorjson can't encode).
     # shortcut: each column has a fixed cost, so frames with at least as many columns
     # as rows are slower; revisit once narwhals builds rows column-wise
     data_rows = list(zip(*(col.to_list() for col in data.iter_columns())))
@@ -264,7 +264,7 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
 
     # Collect all html deps and dedupe them. Send the html separately from its deps
     # Otherwise, serialize as `str()`
-    def default_orjson_serializer(val: object) -> Jsonifiable:
+    def default_meteorjson_serializer(val: object) -> Jsonifiable:
         nonlocal session
         val_type = type(val)
         if val_type not in non_ui_types and ui_must_be_processed(val):
@@ -286,10 +286,10 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
         non_ui_types.add(val_type)
         return str(val)
 
-    payload = orjson.dumps(
+    payload = _json.dumps(
         data_rows,
-        default=default_orjson_serializer,
-        # option=(orjson.OPT_NAIVE_UTC),
+        default=default_meteorjson_serializer,
+        # option=(_json.OPT_NAIVE_UTC),
     )
 
     deduped_html_deps = (
@@ -298,7 +298,7 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
 
     return {
         "columns": data.columns,
-        "data": orjson.Fragment(payload),
+        "data": _json.Fragment(payload),
         "typeHints": type_hints,
         "htmlDeps": deduped_html_deps,
     }

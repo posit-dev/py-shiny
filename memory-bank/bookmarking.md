@@ -48,8 +48,8 @@ re-exported from `shiny.ui` and `shiny.express.ui`.
   time; if still `None`, local `./shiny_bookmarks/<id>` (relative to cwd) is
   used, unless `in_shiny_server()` (`SHINY_PORT` set), which raises
   `NotImplementedError`.
-- JSON is via `orjson` (`_utils.to_json_str` / `to_json_file`), so saved values
-  must be orjson-serializable.
+- JSON is via `meteorjson` (`_utils.to_json_str` / `to_json_file`), so saved
+  values must be meteorjson-serializable.
 
 ## Save flow
 
