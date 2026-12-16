@@ -6,6 +6,7 @@ __all__ = (
     "MISSING",
     "MISSING_TYPE",
     "Jsonifiable",
+    "JSON",
     "MappingOrFragment",
     "FileInfo",
     "ImgData",
@@ -405,10 +406,42 @@ Jsonifiable = Union[
 
 JsonifiableDict = Dict[str, Jsonifiable]
 
-MappingOrFragment = Union[Mapping[str, object], _json.Fragment]
+
+@add_example()
+class JSON:
+    """
+    JSON that is already encoded, to send to the browser as it is.
+
+    Wrap JSON text you've encoded yourself, with any library (e.g. `json.dumps()` or
+    pandas' `DataFrame.to_json()`), and pass it to
+    :meth:`~shiny.Session.send_custom_message`,
+    :meth:`~shiny.Session.send_input_message`, or return it from a
+    :meth:`~shiny.Session.set_message_handler` handler, as the whole value or nested
+    inside one. Shiny embeds it in the message without decoding and encoding it again,
+    so the browser receives the parsed value. Shiny doesn't check that it is valid
+    JSON.
+
+    Parameters
+    ----------
+    value
+        The JSON text, as a `str` or UTF-8 `bytes`.
+    """
+
+    # Not a `str` subclass or a dataclass: the JSON encoder would encode either itself
+    # (as a string or an object) instead of passing it to Shiny's `default=` hook,
+    # which embeds it.
+    __slots__ = ("value",)
+
+    def __init__(self, value: str | bytes) -> None:
+        self.value = value
+
+    def __repr__(self) -> str:
+        return f"JSON({self.value!r})"
+
+
+MappingOrFragment = Union[Mapping[str, object], JSON, _json.Fragment]
 """
 A message to send to the browser: a mapping with `str` keys, or JSON that is already
-encoded, wrapped in a `meteorjson.Fragment` (an `orjson.Fragment` is accepted too, and
-is the one to use on Pyodide, e.g. in Shinylive). A `Fragment` is embedded in the
-message as-is, so it isn't encoded again, and the browser receives the parsed value.
+encoded, wrapped in a :class:`~shiny.types.JSON`. (A `meteorjson.Fragment` or
+`orjson.Fragment` is accepted too.)
 """

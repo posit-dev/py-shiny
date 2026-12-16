@@ -333,11 +333,13 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   bundled `orjson` instead: always import JSON functionality
   from `shiny/_json.py`, which picks the library. `NaN` and `Infinity` become `null`,
   `datetime`/dataclass/`Enum`/`UUID` values are encoded, and a
-  `meteorjson.Fragment` (already-encoded JSON, e.g. a data frame's rows) is
-  embedded as it is. Values `meteorjson` rejects go through the
-  `meteorjson_default()` hook: an `orjson.Fragment` (code that still
-  constructs one, e.g. an unmigrated dependency) is converted to a
-  `meteorjson.Fragment` holding the same bytes; number types (`numpy.int64`,
+  `meteorjson.Fragment` (already-encoded JSON) is embedded as it is. Values
+  `meteorjson` rejects go through the `meteorjson_default()` hook: a
+  `shiny.types.JSON` (the public wrapper for already-encoded JSON, e.g. a data
+  frame's rows; deliberately not a `str` subclass or dataclass, which the
+  encoder would handle itself without calling the hook) and an `orjson.Fragment`
+  (code that still constructs one, e.g. an unmigrated dependency) are converted
+  to a `Fragment` of the library in use; number types (`numpy.int64`,
   `numpy.float64`) become `int`/`float`, like Jupyter's `json_default` (which
   shinywidgets copies), so a `numpy.float64` `NaN` also becomes `null`; named
   tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
@@ -367,11 +369,10 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   queued input updates therefore hold `meteorjson.Fragment`s; `test_values`
   keeps the raw values for snapshots. The `TypeError` chains `meteorjson`'s
   error as its cause (`meteorjson` doesn't say where in the value it failed).
-  Code that reads a value with a `Fragment` in it
+  Code that reads a value with a `JSON` or `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
-  `decode_fragments()`, which accepts an `orjson.Fragment` too. Don't hand a
-  `Fragment` to anything but `encode_value()`, `decode_fragments()`, or
-  `meteorjson.dumps()`.
+  `decode_fragments()`, which accepts all three. Don't hand a `JSON` or
+  `Fragment` to anything but `encode_value()` or `decode_fragments()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and send errors end up in the
   ignored future, not raised at the call site. Encoding errors are the

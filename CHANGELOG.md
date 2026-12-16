@@ -7,9 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### New features
+
+* New `shiny.types.JSON` wraps JSON you've already encoded, with any library, so Shiny sends it to the browser as it is, without decoding and encoding it again. Pass it to `session.send_custom_message()` or `session.send_input_message()`, or return it from a `session.set_message_handler()` handler, as the whole value or nested inside one (#2678):
+
+  ```python
+  from shiny.types import JSON
+
+  await session.send_custom_message("my-handler", JSON(df.to_json(orient="records")))
+  ```
+
+  `render.DataGrid.to_payload()` and `render.DataTable.to_payload()` now return `"data"` as a `JSON`, so you can read the rows with `json.loads(payload["data"].value)`.
+
 ### Improvements
 
-* Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). No code changes are needed: an `orjson.Fragment` passed to Shiny still works. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
+* Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). An `orjson.Fragment` passed to Shiny still works, but Shiny no longer installs `orjson`, so if your app imports it, add `orjson` to your app's requirements. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
 
 ## [1.10.1] - 2026-12-11
 

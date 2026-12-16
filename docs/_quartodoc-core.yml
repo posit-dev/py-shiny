@@ -367,6 +367,7 @@ quartodoc:
             - types.MISSING
             - types.FileInfo
             - types.ImgData
+            - types.JSON
             - name: types.MappingOrFragment
               dynamic: false
             - types.NavSetArg

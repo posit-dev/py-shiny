@@ -81,6 +81,7 @@ from ..reactive._core import _enclosing_run, _reactive_environment
 from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
+    JSON,
     Jsonifiable,
     MappingOrFragment,
     SafeException,
@@ -669,8 +670,8 @@ class Session(ABC):
         message
             The message to send. If it holds a value that can't be sent as JSON (such
             as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
-            To send JSON you've already encoded, pass it as a
-            ``meteorjson.Fragment`` (an ``orjson.Fragment`` is accepted too): it's
+            To send JSON you've already encoded, wrap it in a
+            :class:`~shiny.types.JSON`: it's
             embedded in the message as-is instead of being encoded again, and the
             JavaScript handler receives the parsed object. It must be UTF-8 (``bytes``
             that aren't raise ``UnicodeDecodeError``), but it isn't otherwise
@@ -896,8 +897,8 @@ class Session(ABC):
             The handler function to be called when the client makes a message for the
             given name.  The handler function should take any number of arguments that
             are provided by the client and return a JSON-serializable object. To
-            return JSON you've already encoded, wrap it in a ``meteorjson.Fragment``
-            (an ``orjson.Fragment`` is accepted too): it's embedded in the response
+            return JSON you've already encoded, wrap it in a
+            :class:`~shiny.types.JSON`: it's embedded in the response
             as-is, and the client's ``makeRequest()`` receives the parsed value. A
             value that can't be sent is answered with an error.
 
@@ -2622,9 +2623,10 @@ def meteorjson_default(value: object) -> object:
     """
     `meteorjson.dumps(default=)` hook for values `meteorjson` rejects.
 
-    An `orjson.Fragment` is converted to a `meteorjson.Fragment` holding the same
-    bytes, so code that still constructs one (migrating from `orjson`, or an
-    unmigrated dependency such as py-shinywidgets) keeps working.
+    A `shiny.types.JSON` is converted to a `Fragment` of the JSON library in use, so
+    it's embedded as it is. So is an `orjson.Fragment`, so code that still constructs
+    one (migrating from `orjson`, or an unmigrated dependency such as py-shinywidgets)
+    keeps working.
 
     Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
     as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
@@ -2639,6 +2641,8 @@ def meteorjson_default(value: object) -> object:
     # can only be a `numpy.bool_`/`orjson.Fragment` if the library is already
     # imported (an `orjson.Fragment` can only be constructed by code that imported
     # orjson to do so).
+    if isinstance(value, JSON):
+        return _json.Fragment(value.value)
     orjson = sys.modules.get("orjson")
     if orjson is not None and isinstance(value, orjson.Fragment):
         return _json.Fragment(orjson.dumps(value))
@@ -2675,11 +2679,13 @@ def _print_debug(text: str) -> None:
 
 def decode_fragments(value: object) -> object:
     """
-    Replace each `meteorjson.Fragment` (or `orjson.Fragment`) in `value` (and its
-    nested `dict`s and `list`s) with the Python objects it encodes, for code that
-    needs to read them (e.g. a data frame's rows given to a `snapshot_preprocess()`
-    function).
+    Replace each `shiny.types.JSON`, `meteorjson.Fragment`, or `orjson.Fragment` in
+    `value` (and its nested `dict`s and `list`s) with the Python objects it encodes,
+    for code that needs to read them (e.g. a data frame's rows given to a
+    `snapshot_preprocess()` function).
     """
+    if isinstance(value, JSON):
+        return _json.loads(value.value)
     if isinstance(value, _json.Fragment):
         return _json.loads(_json.dumps(value))
     orjson = sys.modules.get("orjson")

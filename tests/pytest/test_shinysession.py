@@ -29,7 +29,7 @@ from shiny.reactive import effect, flush, isolate
 from shiny.render.renderer import Jsonifiable, Renderer
 from shiny.session import session_context
 from shiny.session._session import OutputErrorMessage
-from shiny.types import SilentException
+from shiny.types import JSON, SilentException
 
 from .otel_helpers import get_exported_spans, patch_otel_tracing_state
 
@@ -591,6 +591,21 @@ async def test_send_custom_message_embeds_fragment_as_object():
 
 
 @pytest.mark.asyncio
+async def test_send_custom_message_embeds_json_as_is():
+    conn = RecordingConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    await sess.send_custom_message("whole", JSON('{"a":[1,2]}'))
+    await sess.send_custom_message(
+        "nested", {"rows": JSON(b"[[1],[2]]"), "items": [JSON("3"), 4]}
+    )
+
+    assert [strict_json_loads(text) for text in conn.sent] == [
+        {"custom": {"whole": {"a": [1, 2]}}},
+        {"custom": {"nested": {"rows": [[1], [2]], "items": [3, 4]}}},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_send_custom_message_accepts_orjson_fragment_top_level():
     # Compat: an `orjson.Fragment` passed as the whole message is accepted too, even
     # though `MappingOrFragment` only names `meteorjson.Fragment` in its type.
@@ -673,13 +688,15 @@ async def test_send_message_read_only_mapping_in_an_input_update():
 
 @pytest.mark.asyncio
 async def test_send_input_message_accepts_any_mapping_or_fragment():
-    # Pyright checks that a `TypedDict` and a `meteorjson.Fragment` are accepted
+    # Pyright checks that a `TypedDict`, a `meteorjson.Fragment`, and a `JSON` are
+    # accepted
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     typed: CountMessage = {"id": "a", "n": 1}
 
     sess.send_input_message("a", typed)
     sess.send_input_message("b", meteorjson.Fragment(b'{"value":2}'))
+    sess.send_input_message("c", JSON('{"value":3}'))
     await sess._send_queued_outputs()
 
     (text,) = conn.sent
@@ -689,6 +706,7 @@ async def test_send_input_message_accepts_any_mapping_or_fragment():
         "inputMessages": [
             {"id": "a", "message": {"id": "a", "n": 1}},
             {"id": "b", "message": {"value": 2}},
+            {"id": "c", "message": {"value": 3}},
         ],
     }
 
@@ -723,19 +741,24 @@ async def test_set_message_handler_accepts_any_return_type():
     async def fragment() -> meteorjson.Fragment:
         return meteorjson.Fragment(b"[2]")
 
+    def encoded() -> JSON:
+        return JSON("[3]")
+
     def nothing() -> None:
         return None
 
     sess.set_message_handler("numpy_number", numpy_number)
     sess.set_message_handler("fragment", fragment)
+    sess.set_message_handler("encoded", encoded)
     sess.set_message_handler("nothing", nothing)
-    for tag, method in enumerate(["numpy_number", "fragment", "nothing"]):
+    for tag, method in enumerate(["numpy_number", "fragment", "encoded", "nothing"]):
         await sess._dispatch({"method": method, "args": [], "tag": tag})
 
     assert [strict_json_loads(text) for text in conn.sent] == [
         {"response": {"tag": 0, "value": 1}},
         {"response": {"tag": 1, "value": [2]}},
-        {"response": {"tag": 2, "value": None}},
+        {"response": {"tag": 2, "value": [3]}},
+        {"response": {"tag": 3, "value": None}},
     ]
 
 

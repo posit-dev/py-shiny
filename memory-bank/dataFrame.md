@@ -66,12 +66,10 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   pandas `Timestamp`/`Timedelta`/`NaT`/`NA`, `timedelta`, or `Decimal`, which go
   through the hook. So polars sends `"2000-01-02T00:00:00"` where pandas sends
   `"2000-01-02 00:00:00"`; `test_serialize_frame` pins both.
-- The rows stay encoded: `FrameJson["data"]` is a `meteorjson.Fragment`, which
+- The rows stay encoded: `FrameJson["data"]` is a `shiny.types.JSON`, which
   the session embeds in the outgoing message as it is (`encode_value()` in
-  `shiny/session/_session.py`). A `Fragment` is opaque, so server code that needs
-  the rows as Python objects has to round-trip it
-  (`meteorjson.loads(meteorjson.dumps(fragment))`, as the tests and the
-  test-mode snapshot do).
+  `shiny/session/_session.py`). Server code that needs the rows as Python
+  objects decodes its text: `json.loads(payload["data"].value)`.
 - The client renders `CellHtml` with `Shiny.renderContentAsync` and
   `unbindAll`s on cleanup (`cell.tsx`). HTML columns have sorting disabled and
   are not editable.

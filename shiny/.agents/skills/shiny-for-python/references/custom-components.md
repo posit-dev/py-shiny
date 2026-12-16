@@ -120,10 +120,9 @@ run code right before/after values are sent to the client, use
 `@session.on_flush` / `@session.on_flushed` (see `references/session-lifecycle.md`).
 
 If the payload is already JSON (e.g. a large file or API response), don't
-`json.loads()` it into a dict first: wrap it in `meteorjson.Fragment`
-(`meteorjson` ships with shiny) and it's sent as-is. An `orjson.Fragment` is
-accepted too, and is the one to use in Shinylive. The handler still receives a
-parsed object. It must be UTF-8 (other bytes raise `UnicodeDecodeError`); decode
+`json.loads()` it into a dict first: wrap it in `shiny.types.JSON` and it's
+sent as-is, as the whole message or nested inside one. The handler still
+receives a parsed object. It must be UTF-8 (other bytes raise `UnicodeDecodeError`); decode
 other encodings first, e.g. `Path(...).read_text(encoding="latin-1")`. Beyond
 that Shiny doesn't validate it; invalid JSON is dropped by the browser with a
 console error.
@@ -131,9 +130,9 @@ console error.
 ```python
 from pathlib import Path
 
-import meteorjson
+from shiny.types import JSON
 
-payload = meteorjson.Fragment(Path("rows.json").read_bytes())
+payload = JSON(Path("rows.json").read_bytes())
 await session.send_custom_message("rows", payload)
 ```
 

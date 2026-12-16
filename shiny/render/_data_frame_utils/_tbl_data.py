@@ -9,7 +9,7 @@ import narwhals.stable.v1 as nw
 from ... import _json
 from ..._typing_extensions import TypeIs
 from ...session import Session, require_active_session
-from ...types import Jsonifiable, JsonifiableDict, ListOrTuple
+from ...types import JSON, Jsonifiable, JsonifiableDict, ListOrTuple
 from ._html import as_cell_html, series_contains_htmltoolslike, ui_must_be_processed
 from ._types import (
     CellHtml,
@@ -298,7 +298,7 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
 
     return {
         "columns": data.columns,
-        "data": _json.Fragment(payload),
+        "data": JSON(payload),
         "typeHints": type_hints,
         "htmlDeps": deduped_html_deps,
     }
