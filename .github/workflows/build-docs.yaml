@@ -24,7 +24,7 @@ jobs:
       PYTHON_VERSION: "3.13"
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
@@ -38,7 +38,7 @@ jobs:
       # =====================================================
       - name: Install Quarto
         if: github.event_name != 'workflow_dispatch' || inputs.build_only_shinylive != true
-        uses: quarto-dev/quarto-actions/setup@v2
+        uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2
         with:
           version: 1.4.549
 
@@ -57,11 +57,12 @@ jobs:
       # =====================================================
       - name: Check out shinylive
         if: github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request'
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: rstudio/shinylive
           ref: main
           path: shinylive-repo
+          persist-credentials: false
 
       - name: Update shinylive's copy of shiny
         if: github.event_name == 'workflow_dispatch' || github.event_name != 'pull_request'
@@ -78,7 +79,7 @@ jobs:
 
       - name: Upload shinylive build artifact
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: shinylive-build
           path: shinylive-repo/build/
@@ -117,7 +118,7 @@ jobs:
 
       - name: Upload site artifact
         if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.build_only_shinylive != true)
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: "deploy"
 
@@ -140,4 +141,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
