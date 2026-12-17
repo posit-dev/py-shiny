@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable, cast
 
 import meteorjson
+import numpy as np
 import orjson
 import pandas as pd
 import pytest
@@ -15,11 +16,13 @@ from starlette.responses import Response
 
 from shiny import App, Inputs, Outputs, Session, reactive, render, ui
 from shiny._connection import MockConnection
+from shiny._json import json_to_python, python_to_json
 from shiny._utils import is_test_mode
 from shiny.session._session import (
     AppSession,
     OutBoundMessageQueues,
     OutputErrorMessage,
+    _snapshot_safe_value,
 )
 from shiny.session._utils import (
     session_context,
@@ -1145,3 +1148,24 @@ async def test_file_restore_handler_registers_snapshot_preprocess(
         assert ResolvedId("file1") in session.input._snapshot_preprocessors
     finally:
         await session._run_session_ended_tasks()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(3), 3),
+        (np.float64(1.5), 1.5),
+        (np.bool_(True), True),
+        (pd.Timestamp("2026-01-02"), "2026-01-02T00:00:00"),
+        (pd.NaT, None),
+        (MappingProxyType({"a": 1}), {"a": 1}),
+        ({1, 2}, "{1, 2}"),
+    ],
+    ids=["int64", "float64", "bool_", "Timestamp", "NaT", "mappingproxy", "set"],
+)
+def test_snapshot_safe_value_matches_what_the_browser_gets(
+    value: object, expected: object
+) -> None:
+    assert _snapshot_safe_value({"v": value}) == {"v": expected}
+    if not isinstance(value, set):
+        assert json_to_python(python_to_json({"v": value})) == {"v": expected}

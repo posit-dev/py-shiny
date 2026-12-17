@@ -394,9 +394,11 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   Use `JsonFragment` in type hints, never `_json.Fragment`: public signatures
   (`MappingOrFragment`, `set_message_handler()`'s handler) name only
   `JsonFragment`; a raw library `Fragment` still works at runtime. The test-mode snapshot's
-  `_snapshot_safe_value()` embeds them through its own `default=` hook
-  (`_snapshot_default()`), which turns everything else into `str()`. Both
-  hooks get the fragment from `_json.get_fragment()`, so any new `default=`
+  `_snapshot_safe_value()` encodes through its own `default=` hook
+  (`_snapshot_default()`), which calls `to_json_default()` first (so the
+  snapshot holds what the browser gets, e.g. `np.int64(3)` as `3`) and falls
+  back to `str()` only for values that can't be sent (e.g. a `set`). Both hooks
+  get the fragment from `_json.get_fragment()`, so any new `default=`
   hook should call it first; an
   encoder with a bare `default=str` would snapshot a data frame's rows as the
   text `"JsonFragment(b'...')"`. Don't hand a `JsonFragment` or `Fragment` to anything but

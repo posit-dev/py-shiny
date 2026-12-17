@@ -52,9 +52,9 @@ from .._json import (
     JSONDecodeError,
     JSONEncodeError,
     decode_fragments,
-    get_fragment,
     json_to_python,
     python_to_json,
+    to_json_default,
 )
 from .._namespaces import Id, Root
 from .._typing_extensions import NotRequired, TypedDict
@@ -2626,10 +2626,11 @@ def _snapshot_safe_value(value: Any) -> Any:
     """
     Coerce a value into something JSON-serializable for a test snapshot.
 
-    Best-effort: values the JSON library can't encode are stringified with `str()`,
-    except JSON that is already encoded (e.g. a data frame's rows), which is decoded.
-    If serialization still fails (e.g. `str()` raises), a visible, non-fatal marker
-    is returned so a single bad value never fails the whole snapshot.
+    Best-effort: values are encoded the way they're sent to the browser (so JSON
+    that is already encoded, e.g. a data frame's rows, is decoded), and values that
+    can't be sent are stringified with `str()`. If serialization still fails (e.g.
+    `str()` raises), a visible, non-fatal marker is returned so a single bad value
+    never fails the whole snapshot.
     """
     try:
         return json_to_python(python_to_json(value, default=_snapshot_default))
@@ -2639,13 +2640,14 @@ def _snapshot_safe_value(value: Any) -> Any:
 
 def _snapshot_default(value: object) -> object:
     """
-    `dumps(default=)` hook for a test snapshot: embeds a `shiny.types.JsonFragment`
-    or an `orjson.Fragment` as it is, and turns any other value into its `str()`.
+    `dumps(default=)` hook for a test snapshot: encodes a value the way it's sent to
+    the browser, or as its `str()` if it can't be sent (e.g. a `set`), so one such
+    value doesn't fail the whole snapshot.
     """
-    fragment = get_fragment(value)
-    if fragment is not None:
-        return fragment
-    return str(value)
+    try:
+        return to_json_default(value)
+    except TypeError:
+        return str(value)
 
 
 def _filter_snapshot_block(block: dict[str, Any], spec: str | None) -> dict[str, Any]:

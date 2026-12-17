@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). An `orjson.Fragment` passed to Shiny still works, but Shiny no longer installs `orjson`, so if your app imports it, add `orjson` to your app's requirements. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
 
+### Bug fixes
+
+* The test-mode snapshot now holds values the way Shiny sends them to the browser. Before, numpy numbers, pandas `Timestamp` and `NaT` values, and read-only mappings appeared as their `str()` text, so a value like `df["x"].sum()` was exported as `"3"` instead of `3`. Values Shiny can't send, such as a `set`, still appear as their `str()` text (#2678).
+
 ## [1.10.1] - 2026-12-11
 
 ### Bug fixes
