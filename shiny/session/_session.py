@@ -6,7 +6,6 @@ import contextlib
 import dataclasses
 import enum
 import functools
-import json
 import os
 import re
 import sys
@@ -50,6 +49,7 @@ from .._deprecated import warn_deprecated
 from .._docstring import add_example
 from .._fileupload import FileInfo, FileUploadManager
 from .._json import (
+    JSONDecodeError,
     JSONEncodeError,
     decode_fragments,
     get_fragment,
@@ -1312,10 +1312,8 @@ class AppSession(Session):
                         _print_debug("RECV: " + message)
 
                     try:
-                        message_obj = json.loads(
-                            message, object_hook=_utils.lists_to_tuples
-                        )
-                    except json.JSONDecodeError:
+                        message_obj = _utils.lists_to_tuples(json_to_python(message))
+                    except JSONDecodeError:
                         warnings.warn(
                             "ERROR: Invalid JSON message", SessionWarning, stacklevel=2
                         )

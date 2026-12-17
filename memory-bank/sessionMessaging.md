@@ -42,7 +42,9 @@ shapes are fixed by R Shiny. py-shiny's own TypeScript in `js/` (e.g.
 ## The message loop (`AppSession._run_impl`)
 
 1. Server sends `{"config": {"workerId": "", "sessionId": id, "user": None}}`.
-2. Loop: `await self._conn.receive()`, then `json.loads(..., object_hook=_utils.lists_to_tuples)`.
+2. Loop: `await self._conn.receive()`, then `_utils.lists_to_tuples(json_to_python(...))`. The JSON library rejects
+   strings with lone surrogates (e.g. half an emoji cut by custom JS), so such a
+   message closes the session with "Invalid JSON message".
    Bad JSON or a missing `"method"` ends the session (warn/print and `return`).
 3. Each message is handled by `method`. The loop never awaits a round or an
    effect, so a busy session keeps receiving:

@@ -28,7 +28,7 @@ from shiny.express._stub_session import ExpressStubSession
 from shiny.reactive import effect, flush, isolate
 from shiny.render.renderer import Jsonifiable, Renderer
 from shiny.session import session_context
-from shiny.session._session import OutputErrorMessage
+from shiny.session._session import OutputErrorMessage, SessionWarning
 from shiny.types import JsonFragment, SilentException
 
 from .otel_helpers import get_exported_spans, patch_otel_tracing_state
@@ -964,3 +964,44 @@ async def test_debug_log_escapes_what_the_console_cant_show(
     assert json.loads(text) == {"custom": {"x": "caf\u00e9 \U0001f600"}}
     stdout.seek(0)
     assert stdout.read() == 'SEND: {"custom":{"x":"caf\u00e9 \\U0001f600"}}\n'
+
+
+@pytest.mark.asyncio
+async def test_incoming_message_is_decoded_by_the_json_library(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from shiny.session import _session
+
+    decoded: list[str] = []
+
+    def spy_json_to_python(text: str) -> object:
+        decoded.append(text)
+        return meteorjson.loads(text)
+
+    monkeypatch.setattr(_session, "json_to_python", spy_json_to_python)
+    conn = MockConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    message = json.dumps(
+        {"method": "init", "data": {"x": [1, [2, 3]], "y": {"z": [4]}}}
+    )
+    conn.cause_receive(message)
+    conn.cause_disconnect()
+    await asyncio.wait_for(sess._run(), timeout=5)
+
+    assert decoded == [message]
+    # Lists anywhere in the message become tuples, so input values are read-only
+    with isolate():
+        assert sess.input["x"]() == (1, (2, 3))
+        assert sess.input["y"]() == {"z": (4,)}
+
+
+@pytest.mark.asyncio
+async def test_incoming_message_with_a_lone_surrogate_closes_session():
+    # A browser sends a string holding half an emoji as `"\ud83d"`, which the JSON
+    # library rejects
+    conn = MockConnection()
+    sess = App(ui.TagList(), None)._create_session(conn)
+    conn.cause_receive('{"method":"init","data":{"x":"\\ud83d"}}')
+
+    with pytest.warns(SessionWarning, match="Invalid JSON message"):
+        await asyncio.wait_for(sess._run(), timeout=5)
