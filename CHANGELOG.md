@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   await session.send_custom_message("my-handler", JsonFragment(df.to_json(orient="records")))
   ```
 
-  A `JsonFragment` has `to_str()` and `to_bytes()` to get its JSON text, and `to_python()` to decode it into Python objects.
+  A `JsonFragment` has `to_str()` and `to_bytes()` to get its JSON text, and `to_python()` to decode it into Python objects. `JsonFragment.from_python()` encodes a value once, the way Shiny encodes messages, with any `JsonFragment` inside it embedded as it is.
 
 ### Improvements
 

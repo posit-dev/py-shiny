@@ -101,6 +101,10 @@ class JsonFragment:
     value (such as an object, an array, or a number), but Shiny doesn't check that
     it is valid JSON.
 
+    To combine fragments, put them in a `dict` or `list` and pass that to Shiny, or
+    encode it once with :meth:`~shiny.types.JsonFragment.from_python`. Don't build it
+    with `json.dumps()`, which can't read a `JsonFragment` and raises a `TypeError`.
+
     Parameters
     ----------
     value
@@ -124,6 +128,33 @@ class JsonFragment:
                 f"fragment, not a `{type(value).__name__}`."
             )
         self._fragment = fragment
+
+    @classmethod
+    def from_python(cls, value: object) -> JsonFragment:
+        """
+        Encode Python objects to JSON, the way Shiny encodes the messages it sends.
+        The reverse of :meth:`~shiny.types.JsonFragment.to_python`.
+
+        Use it to encode a value once (e.g. when the app starts) instead of each time
+        it's sent. A `JsonFragment` inside `value` is embedded as it is, and values
+        Shiny can send, such as numpy numbers and dates, are encoded as when sent.
+
+        Parameters
+        ----------
+        value
+            The Python objects to encode.
+
+        Returns
+        -------
+        :
+            The encoded JSON.
+
+        Raises
+        ------
+        TypeError
+            If `value`, or a value inside it, can't be encoded.
+        """
+        return cls(python_to_json(value))
 
     def __repr__(self) -> str:
         return f"JsonFragment({self.to_bytes()!r})"

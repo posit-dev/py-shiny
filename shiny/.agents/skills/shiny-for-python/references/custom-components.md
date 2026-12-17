@@ -136,6 +136,16 @@ payload = JsonFragment(Path("rows.json").read_bytes())
 await session.send_custom_message("rows", payload)
 ```
 
+To combine fragments, put them in a `dict` or `list` and pass that to Shiny.
+To encode the combined value once (e.g. when the app starts), use
+`JsonFragment.from_python()`. Don't use `json.dumps()`: it can't read a
+`JsonFragment` and raises a `TypeError`.
+
+```python
+rows = JsonFragment(Path("rows.json").read_bytes())
+payload = JsonFragment.from_python({"rows": rows, "updated": "2026-12-17"})
+```
+
 To read a `JsonFragment` on the server, use its `to_str()` or `to_bytes()` for
 the JSON text, or `to_python()` for the decoded Python objects.
 

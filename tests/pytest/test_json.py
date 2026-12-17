@@ -1,5 +1,7 @@
+import datetime
 import importlib.util
 import inspect
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -274,6 +276,36 @@ def test_json_fragment_wrapped_twice_reads_like_the_inner_one():
     assert outer.to_bytes() == inner.to_bytes()
     assert outer.to_python() == inner.to_python() == {"a": [1, 2]}
     assert python_to_json({"x": outer}) == b'{"x":{"a":[1,2]}}'
+
+
+def test_json_fragment_from_python_embeds_nested_fragments():
+    rows = JsonFragment(b"[[1],[2]]")
+
+    payload = JsonFragment.from_python({"rows": rows, "n": 3})
+
+    assert type(payload) is JsonFragment
+    assert payload.to_str() == '{"rows":[[1],[2]],"n":3}'
+
+
+def test_json_fragment_from_python_uses_shinys_encoder():
+    np = pytest.importorskip("numpy")
+
+    payload = JsonFragment.from_python(
+        {"n": np.int64(3), "when": datetime.date(2026, 1, 2)}
+    )
+
+    assert payload.to_python() == {"n": 3, "when": "2026-01-02"}
+
+
+def test_json_fragment_from_python_raises_type_error():
+    with pytest.raises(TypeError):
+        JsonFragment.from_python({"bad": {1, 2}})
+
+
+def test_json_dumps_cannot_read_a_json_fragment():
+    # Why the docs point at `JsonFragment.from_python()` instead
+    with pytest.raises(TypeError, match="JsonFragment is not JSON serializable"):
+        json.dumps({"rows": JsonFragment("[1]")})
 
 
 def test_dumps_and_loads_are_private():
