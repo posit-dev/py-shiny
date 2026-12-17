@@ -4,11 +4,9 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
-import datetime
 import enum
 import functools
 import json
-import numbers
 import os
 import re
 import sys
@@ -28,7 +26,6 @@ from typing import (
     Generator,
     Iterable,
     Literal,
-    Mapping,
     Optional,
     Union,
     cast,
@@ -81,7 +78,6 @@ from ..reactive._core import _enclosing_run, _reactive_environment
 from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
-    JSON,
     Jsonifiable,
     MappingOrFragment,
     SafeException,
@@ -671,8 +667,8 @@ class Session(ABC):
             The message to send. If it holds a value that can't be sent as JSON (such
             as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
             To send JSON you've already encoded, wrap it in a
-            :class:`~shiny.types.JSON`: it's
-            embedded in the message as-is instead of being encoded again, and the
+            :class:`~shiny.types.JsonFragment`:
+            it's embedded in the message as-is instead of being encoded again, and the
             JavaScript handler receives the parsed object. It must be UTF-8 (``bytes``
             that aren't raise ``UnicodeDecodeError``), but it isn't otherwise
             validated: invalid JSON is only caught by the browser, which drops the
@@ -898,8 +894,8 @@ class Session(ABC):
             given name.  The handler function should take any number of arguments that
             are provided by the client and return a JSON-serializable object. To
             return JSON you've already encoded, wrap it in a
-            :class:`~shiny.types.JSON`: it's embedded in the response
-            as-is, and the client's ``makeRequest()`` receives the parsed value. A
+            :class:`~shiny.types.JsonFragment`: it's embedded in the
+            response as-is, and the client's ``makeRequest()`` receives the parsed value. A
             value that can't be sent is answered with an error.
 
             If the value is `None`, then the handler at `name` will be removed.
@@ -1839,7 +1835,7 @@ class AppSession(Session):
                         )
                         if preprocess is not None:
                             try:
-                                val = await preprocess(decode_fragments(val))
+                                val = await preprocess(_json.decode_fragments(val))
                             except Exception as e:
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
@@ -2594,77 +2590,11 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
     the caller.
     """
     try:
-        return encode_value(value)
+        return _json.encode_value(value)
     except _json.JSONEncodeError as e:
         # `meteorjson` keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
         raise TypeError(f"Can't send {what} to the browser: {reason}") from e
-
-
-def encode_value(value: object) -> bytes:
-    """
-    JSON-encode a value with `meteorjson`, raising `meteorjson.JSONEncodeError` (a
-    `TypeError`) if it can't be encoded.
-
-    `meteorjson` is several times faster than `json` and embeds `meteorjson.Fragment` values
-    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
-    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them. `meteorjson` rejects integers beyond 64 bits (the
-    browser would round them anyway) and strings with lone surrogates.
-    """
-    return _json.dumps(
-        value,
-        default=meteorjson_default,
-        option=_json.OPT_NON_STR_KEYS,
-    )
-
-
-def meteorjson_default(value: object) -> object:
-    """
-    `meteorjson.dumps(default=)` hook for values `meteorjson` rejects.
-
-    A `shiny.types.JSON` is converted to a `Fragment` of the JSON library in use, so
-    it's embedded as it is. So is an `orjson.Fragment`, so code that still constructs
-    one (migrating from `orjson`, or an unmigrated dependency such as py-shinywidgets)
-    keeps working.
-
-    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
-    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
-    doesn't turn iterables into lists, which would send a data frame as just its
-    column names. Named tuples become lists, as `json` sends them. Subclasses of
-    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
-    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
-    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
-    isn't a number type, becomes `bool`.
-    """
-    # Look numpy/orjson up rather than import them: both are optional, and a value
-    # can only be a `numpy.bool_`/`orjson.Fragment` if the library is already
-    # imported (an `orjson.Fragment` can only be constructed by code that imported
-    # orjson to do so).
-    if isinstance(value, JSON):
-        return _json.Fragment(value.value)
-    orjson = sys.modules.get("orjson")
-    if orjson is not None and isinstance(value, orjson.Fragment):
-        return _json.Fragment(orjson.dumps(value))
-    numpy = sys.modules.get("numpy")
-    if numpy is not None and isinstance(value, numpy.bool_):
-        return bool(value)
-    if isinstance(value, numbers.Integral):
-        return int(value)
-    if isinstance(value, numbers.Real):
-        # `meteorjson` sends `NaN` and infinities as `null`
-        return float(value)
-    if isinstance(value, tuple):
-        return list(cast("tuple[object, ...]", value))
-    if isinstance(value, (datetime.date, datetime.time)):
-        # pandas' `NaT` is the only one not equal to itself
-        if value != value:
-            return None
-        return value.isoformat()
-    if isinstance(value, Mapping):
-        # e.g. a `MappingProxyType`; `meteorjson` only takes `dict`s
-        return dict(cast("Mapping[object, object]", value))
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _print_debug(text: str) -> None:
@@ -2675,28 +2605,6 @@ def _print_debug(text: str) -> None:
     """
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
-
-
-def decode_fragments(value: object) -> object:
-    """
-    Replace each `shiny.types.JSON`, `meteorjson.Fragment`, or `orjson.Fragment` in
-    `value` (and its nested `dict`s and `list`s) with the Python objects it encodes,
-    for code that needs to read them (e.g. a data frame's rows given to a
-    `snapshot_preprocess()` function).
-    """
-    if isinstance(value, JSON):
-        return _json.loads(value.value)
-    if isinstance(value, _json.Fragment):
-        return _json.loads(_json.dumps(value))
-    orjson = sys.modules.get("orjson")
-    if orjson is not None and isinstance(value, orjson.Fragment):
-        return _json.loads(orjson.dumps(value))
-    if isinstance(value, dict):
-        items = cast("dict[object, object]", value)
-        return {key: decode_fragments(v) for key, v in items.items()}
-    if isinstance(value, list):
-        return [decode_fragments(v) for v in cast("list[object]", value)]
-    return value
 
 
 # ======================================================================================
@@ -2712,15 +2620,26 @@ def _snapshot_safe_value(value: Any) -> Any:
     """
     Coerce a value into something JSON-serializable for a test snapshot.
 
-    Best-effort: values that meteorjson cannot encode are stringified via
-    `default=str`. If serialization still fails (e.g. `str()` raises), a visible,
-    non-fatal marker is returned so a single bad value never fails the whole
-    snapshot.
+    Best-effort: values that meteorjson cannot encode are stringified with `str()`,
+    except JSON that is already encoded (e.g. a data frame's rows), which is decoded.
+    If serialization still fails (e.g. `str()` raises), a visible, non-fatal marker
+    is returned so a single bad value never fails the whole snapshot.
     """
     try:
-        return _json.loads(_json.dumps(value, default=str))
+        return _json.loads(_json.dumps(value, default=_snapshot_default))
     except Exception as e:
         return {"__shiny_serialization_error__": str(e)}
+
+
+def _snapshot_default(value: object) -> object:
+    """
+    `dumps(default=)` hook for a test snapshot: embeds a `shiny.types.JsonFragment`
+    or an `orjson.Fragment` as it is, and turns any other value into its `str()`.
+    """
+    fragment = _json.as_fragment(value)
+    if fragment is not None:
+        return fragment
+    return str(value)
 
 
 def _filter_snapshot_block(block: dict[str, Any], spec: str | None) -> dict[str, Any]:

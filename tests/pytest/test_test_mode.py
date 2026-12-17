@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import meteorjson
+import orjson
+import pandas as pd
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
 
-from shiny import App, reactive, ui
+from shiny import App, Inputs, Outputs, Session, reactive, render, ui
 from shiny._connection import MockConnection
 from shiny._utils import is_test_mode
 from shiny.session._session import (
@@ -23,7 +25,9 @@ from shiny.session._utils import (
     session_context,
 )
 from shiny.testmode import export_test_values
-from shiny.types import JSON
+from shiny.types import JsonFragment
+
+from .test_shinysession import running_session, wait_for_sent
 
 BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
 
@@ -280,6 +284,100 @@ def test_snapshot_safe_value() -> None:
     out = _snapshot_safe_value(Bad())
     assert isinstance(out, dict)
     assert "__shiny_serialization_error__" in out
+
+
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        JsonFragment("[[1],[2]]"),
+        JsonFragment(b"[[1],[2]]"),
+        meteorjson.Fragment(b"[[1],[2]]"),
+        orjson.Fragment(b"[[1],[2]]"),
+    ],
+    ids=["JSON str", "JSON bytes", "meteorjson.Fragment", "orjson.Fragment"],
+)
+def test_snapshot_safe_value_decodes_already_encoded_json(encoded: object) -> None:
+    from shiny.session._session import _snapshot_safe_value
+
+    # Not its `str()`, e.g. "JsonFragment('[[1],[2]]')"
+    assert _snapshot_safe_value({"rows": [encoded]}) == {"rows": [[[1], [2]]]}
+
+
+def _text(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.text
+    def out() -> str:
+        return "hi"
+
+
+def _code(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.code
+    def out() -> str:
+        return "x = 1"
+
+
+def _ui(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.ui
+    def out() -> ui.Tag:
+        return ui.div("hi", class_="a")
+
+
+def _table(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.table
+    def out() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+
+def _data_frame(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+
+def _data_grid(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> render.DataGrid[pd.DataFrame]:
+        return render.DataGrid(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+
+
+def _data_table(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> render.DataTable[pd.DataFrame]:
+        return render.DataTable(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+
+
+@pytest.mark.parametrize(
+    "server",
+    [_text, _code, _ui, _table, _data_frame, _data_grid, _data_table],
+    ids=["text", "code", "ui", "table", "data_frame", "DataGrid", "DataTable"],
+)
+@pytest.mark.asyncio
+async def test_output_snapshot_is_the_value_sent_to_the_browser(
+    server: Callable[[Inputs, Outputs, Session], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    async with running_session(server, visible=["out"]) as (conn, sess):
+        sent = await wait_for_sent(conn, lambda m: "out" in m.get("values", {}))
+        (message,) = [m for m in sent if "out" in m.get("values", {})]
+
+        snapshot = await cast(AppSession, sess)._build_test_snapshot(want_output="1")
+
+    assert snapshot["output"]["out"] == message["values"]["out"]
+
+
+@pytest.mark.asyncio
+async def test_data_frame_output_snapshot_has_its_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    async with running_session(_data_frame, visible=["out"]) as (conn, sess):
+        await wait_for_sent(conn, lambda m: "out" in m.get("values", {}))
+
+        snapshot = await cast(AppSession, sess)._build_test_snapshot(want_output="1")
+
+    payload = snapshot["output"]["out"]["payload"]
+    assert payload["columns"] == ["a", "b"]
+    assert payload["data"] == [[1, "x"], [2, "y"]]
 
 
 def test_get_test_snapshot_url() -> None:
@@ -654,11 +752,11 @@ async def test_output_snapshot_preprocess_sees_decoded_rows(
 async def test_output_snapshot_preprocess_sees_decoded_rows_from_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # `to_payload()` gives a data frame's rows as a `JSON`
+    # `to_payload()` gives a data frame's rows as a `JsonFragment`
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
     session._outbound_message_queues.set_value(
-        "df", {"payload": {"data": JSON("[[1],[2],[3]]")}}
+        "df", {"payload": {"data": JsonFragment("[[1],[2],[3]]")}}
     )
     seen: list[object] = []
 
@@ -681,8 +779,6 @@ async def test_output_snapshot_preprocess_sees_decoded_rows_from_orjson_fragment
 ) -> None:
     # Compat: `decode_fragments()` also decodes an `orjson.Fragment` (e.g. from an
     # unmigrated dependency such as py-shinywidgets).
-    import orjson
-
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
     session._outbound_message_queues.set_value(

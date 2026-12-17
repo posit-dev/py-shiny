@@ -6,7 +6,8 @@ __all__ = (
     "MISSING",
     "MISSING_TYPE",
     "Jsonifiable",
-    "JSON",
+    "JsonifiableDict",
+    "JsonFragment",
     "MappingOrFragment",
     "FileInfo",
     "ImgData",
@@ -19,14 +20,12 @@ from typing import (
     TYPE_CHECKING,
     Any,
     BinaryIO,
-    Dict,
     List,
     Literal,
     Mapping,
     NamedTuple,
     Optional,
     Protocol,
-    Sequence,
     Tuple,
     TypeVar,
     Union,
@@ -36,6 +35,7 @@ from htmltools import TagChild
 
 from . import _json
 from ._docstring import add_example
+from ._json import JsonFragment, Jsonifiable, JsonifiableDict
 from ._typing_extensions import NotRequired, TypedDict
 
 if TYPE_CHECKING:
@@ -371,77 +371,9 @@ class BrushInfo(TypedDict):
     # .nonce: float
 
 
-# https://github.com/python/cpython/blob/df1eec3dae3b1eddff819fd70f58b03b3fbd0eda/Lib/json/encoder.py#L77-L95
-# +-------------------+---------------+
-# | Python            | JSON          |
-# +===================+===============+
-# | dict              | object        |
-# +-------------------+---------------+
-# | list, tuple       | array         |
-# +-------------------+---------------+
-# | str               | string        |
-# +-------------------+---------------+
-# | int, float        | number        |
-# +-------------------+---------------+
-# | True              | true          |
-# +-------------------+---------------+
-# | False             | false         |
-# +-------------------+---------------+
-# | None              | null          |
-# +-------------------+---------------+
-Jsonifiable = Union[
-    str,
-    int,
-    float,
-    bool,
-    None,
-    # Read-only `Sequence`/`Mapping` rather than invariant `List`/`Dict`, so values
-    # like `dict[str, int]` type-check. The trade-off: type checkers also accept
-    # other sequences (`range`, `deque`, `bytes`, ...), but only `list` and `tuple`
-    # (and their subclasses) serialize; anything else raises at send time. Any
-    # mapping serializes.
-    Sequence["Jsonifiable"],
-    Mapping[str, "Jsonifiable"],
-]
-
-JsonifiableDict = Dict[str, Jsonifiable]
-
-
-@add_example()
-class JSON:
-    """
-    JSON that is already encoded, to send to the browser as it is.
-
-    Wrap JSON text you've encoded yourself, with any library (e.g. `json.dumps()` or
-    pandas' `DataFrame.to_json()`), and pass it to
-    :meth:`~shiny.Session.send_custom_message`,
-    :meth:`~shiny.Session.send_input_message`, or return it from a
-    :meth:`~shiny.Session.set_message_handler` handler, as the whole value or nested
-    inside one. Shiny embeds it in the message without decoding and encoding it again,
-    so the browser receives the parsed value. Shiny doesn't check that it is valid
-    JSON.
-
-    Parameters
-    ----------
-    value
-        The JSON text, as a `str` or UTF-8 `bytes`.
-    """
-
-    # Not a `str` subclass or a dataclass: the JSON encoder would encode either itself
-    # (as a string or an object) instead of passing it to Shiny's `default=` hook,
-    # which embeds it.
-    __slots__ = ("value",)
-
-    def __init__(self, value: str | bytes) -> None:
-        self.value = value
-
-    def __repr__(self) -> str:
-        return f"JSON({self.value!r})"
-
-
-MappingOrFragment = Union[Mapping[str, object], JSON, _json.Fragment]
+MappingOrFragment = Union[Mapping[str, object], JsonFragment, _json.Fragment]
 """
 A message to send to the browser: a mapping with `str` keys, or JSON that is already
-encoded, wrapped in a :class:`~shiny.types.JSON`. (A `meteorjson.Fragment` or
-`orjson.Fragment` is accepted too.)
+encoded, wrapped in a :class:`~shiny.types.JsonFragment`. (A `meteorjson.Fragment`
+or `orjson.Fragment` is accepted too.)
 """

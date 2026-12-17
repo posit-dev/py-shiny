@@ -29,7 +29,7 @@ from shiny.reactive import effect, flush, isolate
 from shiny.render.renderer import Jsonifiable, Renderer
 from shiny.session import session_context
 from shiny.session._session import OutputErrorMessage
-from shiny.types import JSON, SilentException
+from shiny.types import JsonFragment, SilentException
 
 from .otel_helpers import get_exported_spans, patch_otel_tracing_state
 
@@ -594,9 +594,9 @@ async def test_send_custom_message_embeds_fragment_as_object():
 async def test_send_custom_message_embeds_json_as_is():
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
-    await sess.send_custom_message("whole", JSON('{"a":[1,2]}'))
+    await sess.send_custom_message("whole", JsonFragment('{"a":[1,2]}'))
     await sess.send_custom_message(
-        "nested", {"rows": JSON(b"[[1],[2]]"), "items": [JSON("3"), 4]}
+        "nested", {"rows": JsonFragment(b"[[1],[2]]"), "items": [JsonFragment("3"), 4]}
     )
 
     assert [strict_json_loads(text) for text in conn.sent] == [
@@ -688,7 +688,7 @@ async def test_send_message_read_only_mapping_in_an_input_update():
 
 @pytest.mark.asyncio
 async def test_send_input_message_accepts_any_mapping_or_fragment():
-    # Pyright checks that a `TypedDict`, a `meteorjson.Fragment`, and a `JSON` are
+    # Pyright checks that a `TypedDict`, a `meteorjson.Fragment`, and a `JsonFragment` are
     # accepted
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
@@ -696,7 +696,7 @@ async def test_send_input_message_accepts_any_mapping_or_fragment():
 
     sess.send_input_message("a", typed)
     sess.send_input_message("b", meteorjson.Fragment(b'{"value":2}'))
-    sess.send_input_message("c", JSON('{"value":3}'))
+    sess.send_input_message("c", JsonFragment('{"value":3}'))
     await sess._send_queued_outputs()
 
     (text,) = conn.sent
@@ -741,8 +741,8 @@ async def test_set_message_handler_accepts_any_return_type():
     async def fragment() -> meteorjson.Fragment:
         return meteorjson.Fragment(b"[2]")
 
-    def encoded() -> JSON:
-        return JSON("[3]")
+    def encoded() -> JsonFragment:
+        return JsonFragment("[3]")
 
     def nothing() -> None:
         return None

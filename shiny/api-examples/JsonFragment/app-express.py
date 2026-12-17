@@ -2,10 +2,12 @@ import json
 
 from shiny import reactive
 from shiny.express import input, session, ui
-from shiny.types import JSON
+from shiny.types import JsonFragment
 
 # Encode once, when the app starts, instead of each time it's sent
-cities = JSON(json.dumps([{"city": "Paris", "pop": 2.1}, {"city": "Tokyo", "pop": 14}]))
+cities = JsonFragment(
+    json.dumps([{"city": "Paris", "pop": 2.1}, {"city": "Tokyo", "pop": 14}])
+)
 
 ui.input_action_button("send", "Send the cities")
 ui.tags.ul(id="cities")

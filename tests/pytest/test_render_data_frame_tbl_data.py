@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -35,7 +34,7 @@ from shiny.render._data_frame_utils._tbl_data import (
 from shiny.render._data_frame_utils._types import CellPatch, FrameJson, IntoDataFrame
 from shiny.session import Session, session_context
 from shiny.session._session import RenderedDeps
-from shiny.types import JSON
+from shiny.types import JsonFragment
 from shiny.ui import HTML, TagChild, TagList, h1, span
 
 
@@ -59,7 +58,7 @@ test_session = cast(Session, _MockSession())
 
 def decode_rows(frame_json: FrameJson) -> object:
     """The rows of a `serialize_frame()` result, as the browser parses them."""
-    return json.loads(frame_json["data"].value)
+    return frame_json["data"].to_python()
 
 
 class C:
@@ -406,8 +405,8 @@ def test_serialize_frame_rows_stay_encoded():
     with session_context(test_session):
         res = serialize_frame(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
 
-    assert isinstance(res["data"], JSON)
-    assert res["data"].value == b'[[1,"x"],[2,"y"]]'
+    assert isinstance(res["data"], JsonFragment)
+    assert res["data"].to_bytes() == b'[[1,"x"],[2,"y"]]'
 
 
 @pytest.mark.parametrize("cls", [DataGrid, DataTable])
@@ -417,8 +416,8 @@ def test_to_payload_rows_are_encoded_json(
     with session_context(test_session):
         payload = cls(pd.DataFrame({"a": [1, 2]})).to_payload()
 
-    assert isinstance(payload["data"], JSON)
-    assert json.loads(payload["data"].value) == [[1], [2]]
+    assert isinstance(payload["data"], JsonFragment)
+    assert payload["data"].to_python() == [[1], [2]]
 
 
 def test_serialize_frame_numeric_column_names():

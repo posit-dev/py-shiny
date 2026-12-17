@@ -327,15 +327,19 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Hidden-by-default outputs.** An output only renders after the client
   reports `.clientdata_output_<id>_hidden = False`. Server-only tests with
   `MockConnection` have to send that input, or pass `suspend_when_hidden=False`.
-- **One JSON encoder, no fallback.** `encode_value()` uses `meteorjson` (Trail of
+- **One JSON encoder, no fallback.** `encode_value()` (in `shiny/_json.py`,
+  with its `meteorjson_default()` hook and `decode_fragments()`; only the
+  helpers that word errors for a session, `encode_or_raise()` and
+  `encode_message()`, stay in `shiny/session/_session.py`) uses `meteorjson` (Trail of
   Bits' API-compatible, actively maintained fork of `orjson` 3.13.0; see #2678).
   On Pyodide (Shinylive), which has no `meteorjson` build, it's Pyodide's
-  bundled `orjson` instead: always import JSON functionality
-  from `shiny/_json.py`, which picks the library. `NaN` and `Infinity` become `null`,
+  bundled `orjson` instead: always use the library through
+  `shiny/_json.py`, which picks it (and defines `JsonFragment`, `Jsonifiable`,
+  and `JsonifiableDict`, which the rest of Shiny imports from `shiny.types`). `NaN` and `Infinity` become `null`,
   `datetime`/dataclass/`Enum`/`UUID` values are encoded, and a
   `meteorjson.Fragment` (already-encoded JSON) is embedded as it is. Values
   `meteorjson` rejects go through the `meteorjson_default()` hook: a
-  `shiny.types.JSON` (the public wrapper for already-encoded JSON, e.g. a data
+  `shiny.types.JsonFragment` (the public wrapper for already-encoded JSON, e.g. a data
   frame's rows; deliberately not a `str` subclass or dataclass, which the
   encoder would handle itself without calling the hook) and an `orjson.Fragment`
   (code that still constructs one, e.g. an unmigrated dependency) are converted
@@ -369,10 +373,21 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   queued input updates therefore hold `meteorjson.Fragment`s; `test_values`
   keeps the raw values for snapshots. The `TypeError` chains `meteorjson`'s
   error as its cause (`meteorjson` doesn't say where in the value it failed).
-  Code that reads a value with a `JSON` or `Fragment` in it
+  Code that reads a value with a `JsonFragment` or `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
-  `decode_fragments()`, which accepts all three. Don't hand a `JSON` or
-  `Fragment` to anything but `encode_value()` or `decode_fragments()`.
+  `decode_fragments()`, which accepts all three (`_json.is_fragment()` tells
+  whether a value is one, and `JsonFragment(value)` converts any of them; its
+  `to_str()`/`to_bytes()`/`to_python()`/`to_fragment()` methods read it. A
+  `JsonFragment` keeps its value as given (`str`, `bytes`, or the library's
+  `Fragment`) plus a `_kind` tag, so making one never copies the text and the
+  methods convert only when asked). The test-mode snapshot's
+  `_snapshot_safe_value()` embeds them through its own `default=` hook
+  (`_snapshot_default()`), which turns everything else into `str()`. Both
+  hooks get the fragment from `_json.as_fragment()`, so any new `default=`
+  hook should call it first; an
+  encoder with a bare `default=str` would snapshot a data frame's rows as the
+  text `"JsonFragment(b'...')"`. Don't hand a `JsonFragment` or `Fragment` to anything but
+  `encode_value()`, `decode_fragments()`, or `_snapshot_safe_value()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and send errors end up in the
   ignored future, not raised at the call site. Encoding errors are the
