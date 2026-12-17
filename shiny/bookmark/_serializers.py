@@ -3,7 +3,7 @@ from __future__ import annotations
 import warnings
 from pathlib import Path
 from shutil import copyfile
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 from typing_extensions import TypeIs
 
@@ -33,8 +33,19 @@ async def serializer_default(value: T, state_dir: Path | None) -> T:
 
 
 def serializer_file_input(
-    value: list[dict[str, str | int]], state_dir: Path | None
+    value: list[dict[str, str | int]] | None,
+    state_dir: Path | None,
+    *,
+    owns: Callable[[object], bool],
 ) -> Any | Unserializable:
+    """
+    Copy a file input's files into the bookmark `state_dir`.
+
+    `owns` is the session's `FileUploadManager.owns`; only files the session wrote
+    are copied, so a value that points elsewhere can't copy other server files.
+    """
+    if value is None:
+        return None
     if state_dir is None:
         warnings.warn(
             "`shiny.ui.input_file()` is attempting to save bookmark state. "
@@ -70,14 +81,23 @@ def serializer_file_input(
                 f"Expected str, received: {type(file_info['datapath'])}"
             )
 
+        if not owns(file_info["datapath"]):
+            raise ValueError(
+                f"File info ({i}) has a 'datapath' this session didn't write."
+            )
+
         datapath = Path(file_info["datapath"])
+        # Upload jobs name their files by position (`0.csv`, `1.csv`, ...), so
+        # another input saved in this bookmark may already use the name.
         new_path = state_dir / datapath.name
-        if new_path.exists():
-            new_path.unlink()
+        n = 1
+        while new_path.exists():
+            new_path = state_dir / f"{datapath.stem}_{n}{datapath.suffix}"
+            n += 1
         copyfile(datapath, new_path)
 
-        # Store back into the file_info dict to update `ret_file_infos`
-        file_info["datapath"] = new_path.name
+        # Copy the dict so the live input value keeps its full path.
+        ret_file_infos[i] = {**file_info, "datapath": new_path.name}
 
     return ret_file_infos
 

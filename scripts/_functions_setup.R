@@ -3,7 +3,7 @@ ensure_base_packages <- function() {
     options(repos = c(CRAN = "https://cloud.r-project.org"))
   }
 
-  for (pkg in c("cli", "pak")) {
+  for (pkg in c("cli", "pak", "withr")) {
     if (!requireNamespace(pkg, quietly = TRUE)) {
       message("Installing base package: ", pkg)
       install.packages(pkg, quiet = TRUE)

@@ -29,3 +29,7 @@ Alternatively, build the site just once:
 ```bash
 make site
 ```
+
+## Building on macOS
+
+The macOS disk treats upper and lower case as the same letter. `make quartodoc` writes both `api/core/reactive.Calc.qmd` and `api/core/reactive.calc.qmd`, so on macOS the second file overwrites the first. The same happens for `Effect`/`effect` and `Value`/`value`. As a result, the local site is missing three pages, the `reactive.calc` page shows the docs for `reactive.Calc`, and links to the missing pages are broken. Linux, the CI build, and the published site are not affected.

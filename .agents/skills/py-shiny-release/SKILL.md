@@ -131,9 +131,9 @@ the release that consumes it has shipped.
 [ ] Phase 4:  Release py-shinyswatch
 [ ] Phase 5:  Release py-shinywidgets
 [ ] Phase 6:  Update Shinylive (JS) repo
-[ ] Phase 7:  Update py-shinylive
-[ ] Phase 8:  Update r-shinylive
-[ ] Phase 9:  Update py-shiny (bump shinylive docs version)
+[ ] Phase 7:  Update py-shinylive (only if releasing; uses its own skill)
+[ ] Phase 8:  Update r-shinylive (only for a new assets series; uses its own skill)
+[ ] Phase 9:  Update py-shiny (bump shinylive docs version, if py-shinylive released)
 [ ] Phase 10: Update py-shiny-site
 [ ] Phase 11: Conda-forge
 [ ] Phase 12: Huggingface

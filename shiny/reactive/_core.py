@@ -419,11 +419,18 @@ class ReactiveEnvironment:
 
     @contextlib.contextmanager
     def isolate(self) -> Generator[None, None, None]:
-        token = self._current_context.set(Context())
+        ctx = Context()
+        token = self._current_context.set(ctx)
         try:
             yield
         finally:
             self._current_context.reset(token)
+            # Invalidate the context so it stops being a dependent of the values read
+            # inside `with isolate():`, and its on_invalidate() callbacks run now.
+            # Otherwise nothing invalidates it until one of those values changes, so a
+            # value that rarely changes collects one context per isolated read (e.g.,
+            # reactive.poll() leaks memory on every poll).
+            ctx.invalidate()
 
 
 _reactive_environment = ReactiveEnvironment()

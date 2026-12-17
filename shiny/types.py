@@ -6,6 +6,7 @@ __all__ = (
     "MISSING",
     "MISSING_TYPE",
     "Jsonifiable",
+    "MappingOrFragment",
     "FileInfo",
     "ImgData",
     "SafeException",
@@ -30,6 +31,7 @@ from typing import (
     Union,
 )
 
+import orjson
 from htmltools import TagChild
 
 from ._docstring import add_example
@@ -394,11 +396,18 @@ Jsonifiable = Union[
     None,
     # Read-only `Sequence`/`Mapping` rather than invariant `List`/`Dict`, so values
     # like `dict[str, int]` type-check. The trade-off: type checkers also accept
-    # other sequences and mappings (`range`, `deque`, `MappingProxyType`, `bytes`,
-    # ...), but only `list`, `tuple`, and `dict` (and their subclasses) serialize;
-    # anything else raises at send time.
+    # other sequences (`range`, `deque`, `bytes`, ...), but only `list` and `tuple`
+    # (and their subclasses) serialize; anything else raises at send time. Any
+    # mapping serializes.
     Sequence["Jsonifiable"],
     Mapping[str, "Jsonifiable"],
 ]
 
 JsonifiableDict = Dict[str, Jsonifiable]
+
+MappingOrFragment = Union[Mapping[str, object], orjson.Fragment]
+"""
+A message to send to the browser: a mapping with `str` keys, or JSON that is already
+encoded, wrapped in an `orjson.Fragment`. A `Fragment` is embedded in the message as-is,
+so it isn't encoded again, and the browser receives the parsed value.
+"""

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import orjson
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
@@ -13,11 +14,17 @@ from starlette.responses import Response
 from shiny import App, reactive, ui
 from shiny._connection import MockConnection
 from shiny._utils import is_test_mode
-from shiny.session._session import AppSession, OutBoundMessageQueues
+from shiny.session._session import (
+    AppSession,
+    OutBoundMessageQueues,
+    OutputErrorMessage,
+)
 from shiny.session._utils import (
     session_context,
 )
 from shiny.testmode import export_test_values
+
+BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
 
 
 def test_is_test_mode_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,9 +81,9 @@ def test_outbound_queue_records_when_on() -> None:
     assert omq.test_values == {"out1": 42}  # ...but not the test record
 
     # set_error supersedes a recorded value for the same id
-    omq.set_error("out1", {"message": "boom"})
+    omq.set_error("out1", BOOM)
     assert "out1" not in omq.test_values
-    assert omq.test_errors == {"out1": {"message": "boom"}}
+    assert omq.test_errors == {"out1": BOOM}
 
     # set_value supersedes a recorded error for the same id
     omq.set_value("out1", 7)
@@ -87,7 +94,7 @@ def test_outbound_queue_records_when_on() -> None:
 def test_outbound_queue_no_record_when_off() -> None:
     omq = OutBoundMessageQueues(record_test_values=False)
     omq.set_value("out1", 42)
-    omq.set_error("out2", {"message": "boom"})
+    omq.set_error("out2", BOOM)
     omq.set_silent("out3")
     assert omq.test_values == {}
     assert omq.test_errors == {}
@@ -114,20 +121,20 @@ def test_outbound_queue_set_silent_retains_last_value() -> None:
     omq.set_value("out1", 43)
     assert omq.test_silent == set()
     omq.set_silent("out1")
-    omq.set_error("out1", {"message": "boom"})
+    omq.set_error("out1", BOOM)
     assert omq.test_silent == set()
 
 
 def test_outbound_queue_set_silent_retains_last_error() -> None:
     omq = OutBoundMessageQueues(record_test_values=True)
-    omq.set_error("out1", {"message": "boom"})
+    omq.set_error("out1", BOOM)
 
     omq.set_silent("out1")
 
     assert omq.values["out1"] is None
     assert "out1" not in omq.errors
     # Persistent test-mode record: untouched, still reports the last error.
-    assert omq.test_errors == {"out1": {"message": "boom"}}
+    assert omq.test_errors == {"out1": BOOM}
     assert "out1" not in omq.test_values
 
 
@@ -294,7 +301,7 @@ async def test_snapshot_endpoint_returns_state(
 
     session.input["x"] = reactive.Value(10)
     session._outbound_message_queues.set_value("out1", "hello")
-    session._outbound_message_queues.set_error("out2", {"message": "boom"})
+    session._outbound_message_queues.set_error("out2", BOOM)
     with session_context(session):
         export_test_values(myexp=lambda: 123)
 
@@ -342,7 +349,7 @@ async def test_snapshot_endpoint_silence_after_error_retains_error(
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
 
-    session._outbound_message_queues.set_error("out1", {"message": "boom"})
+    session._outbound_message_queues.set_error("out1", BOOM)
     session._outbound_message_queues.set_silent("out1")
 
     resp = cast(
@@ -618,6 +625,31 @@ async def test_input_snapshot_preprocess_applied(
 
 
 @pytest.mark.asyncio
+async def test_output_snapshot_preprocess_sees_decoded_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A data frame's rows are an `orjson.Fragment`, which can't be indexed or compared
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    session = _make_app_session()
+    session._outbound_message_queues.set_value(
+        "df", {"payload": {"data": orjson.Fragment(b"[[1],[2],[3]]")}}
+    )
+    seen: list[object] = []
+
+    async def first_row(value: Any) -> Any:
+        seen.append(value)
+        return value["payload"]["data"][:1]
+
+    renderer = SimpleNamespace(_snapshot_preprocess_fn=first_row)
+    session.output._outputs["df"] = cast(Any, SimpleNamespace(renderer=renderer))
+
+    snapshot = await session._build_test_snapshot(want_output="1")
+
+    assert seen == [{"payload": {"data": [[1], [2], [3]]}}]
+    assert snapshot["output"]["df"] == [[1]]
+
+
+@pytest.mark.asyncio
 async def test_input_snapshot_preprocess_namespaced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -767,7 +799,9 @@ async def test_output_snapshot_preprocess_error_marker_and_bypass(
 
     session.output(errored)
     errored.snapshot_preprocess(lambda value: "SHOULD NOT APPEAR")
-    session._outbound_message_queues.set_error("errored", {"message": "kaput"})
+    session._outbound_message_queues.set_error(
+        "errored", {"message": "kaput", "call": None, "type": None}
+    )
 
     resp = cast(
         Response,

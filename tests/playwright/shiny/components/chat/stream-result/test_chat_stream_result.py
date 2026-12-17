@@ -18,6 +18,7 @@ def test_validate_chat_stream_result(page: Page, local_app: ShinyAppProc) -> Non
 
     chat.expect_user_input("Press Enter to start the stream", timeout=30 * 1000)
 
+    expect(chat.loc_input_button).to_be_enabled()
     chat.send_user_input()
 
     messages = [

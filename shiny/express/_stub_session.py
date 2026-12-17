@@ -11,8 +11,10 @@ from ..session import Inputs, Outputs, Session
 from ..session._session import SessionProxy
 
 if TYPE_CHECKING:
+    import orjson
+
     from ..session._session import DownloadHandler, DynamicRouteHandler, RenderedDeps
-    from ..types import Jsonifiable
+    from ..types import MappingOrFragment
     from ._run import AppOpts
 
 all = ("ExpressStubSession",)
@@ -35,6 +37,7 @@ class ExpressStubSession(Session):
         self.id = "express_stub_session"
         self.input = Inputs({})
         self.output = Outputs(self, self.ns, outputs={})
+        self._user_data: dict[str, Any] = {}
 
         # Set these values to None just to satisfy the abstract base class to make this
         # code run -- these things should not be used at run time, so None will work as
@@ -47,6 +50,10 @@ class ExpressStubSession(Session):
         self.app_opts: AppOpts = {}
 
         self.bookmark = BookmarkExpressStub(self)
+
+    @property
+    def user_data(self) -> dict[str, Any]:
+        return self._user_data
 
     @property
     def user(self) -> str | None:
@@ -93,7 +100,7 @@ class ExpressStubSession(Session):
     def _process_ui(self, ui: TagChild) -> RenderedDeps:
         return {"deps": [], "html": ""}
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         return
 
     def _send_insert_ui(
@@ -107,14 +114,20 @@ class ExpressStubSession(Session):
     def _send_progress(self, type: str, message: object) -> None:
         return
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: MappingOrFragment,
+    ) -> None:
         return
 
     def set_message_handler(
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,

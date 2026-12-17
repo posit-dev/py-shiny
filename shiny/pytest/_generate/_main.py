@@ -23,15 +23,15 @@ class Config:
     # Model aliases for both providers
     MODEL_ALIASES = {
         # Anthropic models
-        "haiku3.5": "claude-3-5-haiku-20241022",
-        "sonnet": "claude-sonnet-4-20250514",
+        "haiku": "claude-haiku-5-5",
+        "sonnet": "claude-sonnet-5-5",
         # OpenAI models
-        "gpt-5": "gpt-5-2025-08-07",
-        "gpt-5-mini": "gpt-5-mini-2025-08-07",
+        "gpt-sol": "gpt-6.2-sol",
+        "gpt-terra": "gpt-6.1-terra",
     }
 
-    DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514"
-    DEFAULT_OPENAI_MODEL = "gpt-5-2025-08-07"
+    DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+    DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
     DEFAULT_PROVIDER = "anthropic"
 
     MAX_TOKENS = 8092
@@ -40,8 +40,8 @@ class Config:
 
     # OpenAI pricing per million tokens: (input, output, cached)
     OPENAI_PRICING = {
-        "gpt-5-2025-08-07": (1.250, 10.000, 0.125),
-        "gpt-5-mini-2025-08-07": (0.250, 2.000, 0.025),
+        "gpt-6.2-sol": (2.000, 10.000, 0.100),
+        "gpt-6.1-terra": (1.000, 5.000, 0.050),
     }
 
 
@@ -138,7 +138,7 @@ class ShinyTestGenerator:
                 / "_data"
                 / "testing-documentation.json"
             )
-            with doc_path.open("r") as f:
+            with doc_path.open("r", encoding="utf-8") as f:
                 return f.read()
         except FileNotFoundError:
             raise FileNotFoundError(
@@ -153,7 +153,7 @@ class ShinyTestGenerator:
                 / "_data"
                 / "testing-SYSTEM_PROMPT.md"
             )
-            with prompt_path.open("r") as f:
+            with prompt_path.open("r", encoding="utf-8") as f:
                 system_prompt_file = f.read()
         except FileNotFoundError:
             raise FileNotFoundError(

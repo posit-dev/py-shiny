@@ -4,9 +4,11 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
+import datetime
 import enum
 import functools
 import json
+import numbers
 import os
 import re
 import sys
@@ -26,6 +28,7 @@ from typing import (
     Generator,
     Iterable,
     Literal,
+    Mapping,
     Optional,
     Union,
     cast,
@@ -80,6 +83,7 @@ from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
     Jsonifiable,
+    MappingOrFragment,
     SafeException,
     SilentCancelOutputException,
     SilentException,
@@ -169,11 +173,26 @@ class DownloadInfo:
     encoding: str
 
 
+class OutputErrorMessage(TypedDict):
+    """An output's error, as sent to the browser."""
+
+    message: str
+    call: None
+    type: None
+
+
+class QueuedInputMessage(TypedDict):
+    """An update to an input, encoded when it was queued."""
+
+    id: str
+    message: orjson.Fragment
+
+
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
-        self.values: dict[str, Any] = {}
-        self.errors: dict[str, Any] = {}
-        self.input_messages: list[dict[str, Any]] = []
+        self.values: dict[str, orjson.Fragment | None] = {}
+        self.errors: dict[str, OutputErrorMessage] = {}
+        self.input_messages: list[QueuedInputMessage] = []
 
         # Test-mode (`SHINY_TESTMODE`) persistent record of the last value/error
         # sent for each output. Unlike `values`/`errors`, these are NOT cleared
@@ -181,7 +200,7 @@ class OutBoundMessageQueues:
         # every output even though the transient queues are flushed each cycle.
         self._record_test_values = record_test_values
         self.test_values: dict[str, Any] = {}
-        self.test_errors: dict[str, Any] = {}
+        self.test_errors: dict[str, OutputErrorMessage] = {}
         self.test_tracebacks: dict[str, str] = {}
         """
         Formatted traceback of the last error for each output, in test mode only.
@@ -211,7 +230,12 @@ class OutBoundMessageQueues:
         self.input_messages.clear()
 
     def set_value(self, id: str, value: Any) -> None:
-        self.values[id] = value
+        """
+        Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
+        """
+        self.values[id] = orjson.Fragment(
+            encode_or_raise(value, what=f"the value of output '{id}'")
+        )
         # remove from self.errors
         if id in self.errors:
             del self.errors[id]
@@ -237,7 +261,9 @@ class OutBoundMessageQueues:
         if self._record_test_values:
             self.test_silent.add(id)
 
-    def set_error(self, id: str, error: Any, traceback_text: str = "") -> None:
+    def set_error(
+        self, id: str, error: OutputErrorMessage, traceback_text: str = ""
+    ) -> None:
         self.errors[id] = error
         # remove from self.values
         if id in self.values:
@@ -248,8 +274,14 @@ class OutBoundMessageQueues:
             self.test_values.pop(id, None)
             self.test_silent.discard(id)
 
-    def add_input_message(self, id: str, message: dict[str, Any]) -> None:
-        self.input_messages.append({"id": id, "message": message})
+    def add_input_message(self, id: str, message: MappingOrFragment) -> None:
+        """
+        Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
+        """
+        encoded = orjson.Fragment(
+            encode_or_raise(message, what=f"the update to input '{id}'")
+        )
+        self.input_messages.append({"id": id, "message": encoded})
 
 
 # ======================================================================================
@@ -272,6 +304,27 @@ class Session(ABC):
     # iterate over all modules and check the `.bookmark_exclude` list of each proxy
     # session.
     bookmark: Bookmark
+
+    @property
+    @abstractmethod
+    def user_data(self) -> dict[str, Any]:
+        """
+        A dictionary for storing arbitrary per-session data.
+
+        This is a place to keep session-specific state that is not reactive and
+        should not be shared across sessions, such as credentials or objects that
+        don't belong in a :class:`~shiny.reactive.Value`.
+
+        The dictionary is shared with module sessions: reading or writing
+        `session.user_data` inside a module accesses the same dictionary as the
+        root session. Modifying it in place is fine, but assigning a new dictionary
+        to `session.user_data` raises an error.
+
+        It lives in the server process's memory only, and is released along with
+        the session. It is still available inside `session.on_ended` callbacks,
+        which is the place to close any resources stored in it.
+        """
+        ...
 
     @property
     @abstractmethod
@@ -543,7 +596,7 @@ class Session(ABC):
     def _process_ui(self, ui: TagChild) -> RenderedDeps: ...
 
     @abstractmethod
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         """
         Send an input message to the session.
 
@@ -602,7 +655,11 @@ class Session(ABC):
 
     @add_example(example_name="session_send_custom_message")
     @abstractmethod
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: MappingOrFragment,
+    ) -> None:
         """
         Send a message to the client.
 
@@ -611,7 +668,14 @@ class Session(ABC):
         type
             The type of message to send.
         message
-            The message to send.
+            The message to send. If it holds a value that can't be sent as JSON (such
+            as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
+            To send JSON you've already encoded, pass it as an
+            ``orjson.Fragment``: it's embedded in the message as-is instead of being
+            encoded again, and the JavaScript handler receives the parsed object.
+            It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
+            it isn't otherwise validated: invalid JSON is only caught by the browser,
+            which drops the message.
 
         Note
         ----
@@ -798,7 +862,9 @@ class Session(ABC):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -829,7 +895,11 @@ class Session(ABC):
         handler
             The handler function to be called when the client makes a message for the
             given name.  The handler function should take any number of arguments that
-            are provided by the client and return a JSON-serializable object.
+            are provided by the client and return a JSON-serializable object. To
+            return JSON you've already encoded, wrap it in an ``orjson.Fragment``:
+            it's embedded in the response as-is, and the client's ``makeRequest()``
+            receives the parsed value. A value that can't be sent is answered with an
+            error.
 
             If the value is `None`, then the handler at `name` will be removed.
         _handler_session
@@ -957,6 +1027,30 @@ async def _invoke_destroy_callbacks(
             await callbacks.invoke()
 
 
+def credentials_header(conn: HTTPConnection) -> str | None:
+    """
+    The JSON credentials a hosting proxy (e.g. Posit Connect) sends, like
+    `{"user": "alice", "groups": ["admins"]}`.
+    """
+    # Connect sends "rstudio-connect-credentials" because it treats py-shiny apps as
+    # FastAPI apps. Once it has proper Shiny support, this fallback can be removed.
+    for name in ("shiny-server-credentials", "rstudio-connect-credentials"):
+        if name in conn.headers:
+            return conn.headers[name]
+    return None
+
+
+def credentials_user(header: str) -> str | None:
+    try:
+        creds = json.loads(header)
+    except ValueError:
+        return None
+    if not isinstance(creds, dict):
+        return None
+    user = cast(dict[str, object], creds).get("user")
+    return user if isinstance(user, str) else None
+
+
 def _validate_idle_action(fn: Callable[[], object]) -> None:
     """Reject an async `fn` for `run_once_when_idle()`, which calls it without awaiting."""
     if _utils.is_async_callable(fn):
@@ -980,6 +1074,28 @@ def _validate_destroy_id(id: Id) -> None:
             'tear down that scope (e.g. `session.destroy("my_module")`), or '
             "call `destroy()` with no `id` to destroy the current scope."
         )
+
+
+def _datapaths(val: object) -> list[object]:
+    """
+    The `datapath` of each dict in a client value shaped like file input info.
+
+    Only a list of dicts is inspected, the shape of both single and multiple
+    uploads. Other shapes are left alone so other inputs aren't rejected by
+    accident. Only `datapath` is matched, since it's the one key app code opens.
+    A `None` (JSON `null`) `datapath` names no file, so it's skipped too.
+    """
+    # Incoming JSON arrays are decoded as tuples.
+    if not isinstance(val, (list, tuple)):
+        return []
+
+    datapaths: list[object] = []
+    for item in cast("tuple[object, ...]", val):
+        if isinstance(item, dict):
+            datapath = cast("dict[str, object]", item).get("datapath")
+            if datapath is not None:
+                datapaths.append(datapath)
+    return datapaths
 
 
 # ======================================================================================
@@ -1032,7 +1148,7 @@ class AppSession(Session):
         self._output_flush_again: bool = False
         self._message_handlers: dict[
             str,
-            tuple[Callable[..., Awaitable[Jsonifiable]], Session],
+            tuple[Callable[..., Awaitable[object | orjson.Fragment]], Session],
         ] = {}
         """
         Dictionary of message handlers for the session.
@@ -1054,18 +1170,12 @@ class AppSession(Session):
 
         self.bookmark: Bookmark = BookmarkApp(self)
 
+        self._user_data: dict[str, Any] = {}
+
         self._user: str | None = None
         self._groups: list[str] | None = None
 
-        credentials_json: str = ""
-        if "shiny-server-credentials" in self.http_conn.headers:
-            credentials_json = self.http_conn.headers["shiny-server-credentials"]
-        elif "rstudio-connect-credentials" in self.http_conn.headers:
-            # Fall back to "rstudio-connect-credentials" if "shiny-server-credentials"
-            # isn't available. Note: This is only needed temporarily, because Connect
-            # treates PyShiny apps as FastAPI apps. When there's proper Shiny support,
-            # this can be removed.
-            credentials_json = self.http_conn.headers["rstudio-connect-credentials"]
+        credentials_json = credentials_header(self.http_conn)
         if credentials_json:
             try:
                 creds = json.loads(credentials_json)
@@ -1139,12 +1249,30 @@ class AppSession(Session):
         return False
 
     @property
+    def user_data(self) -> dict[str, Any]:
+        return self._user_data
+
+    @property
     def user(self) -> str | None:
         return self._user
 
     @property
     def groups(self) -> list[str] | None:
         return self._groups
+
+    def _request_from_session_user(self, request: Request) -> bool:
+        """
+        Whether an HTTP request to this session's routes (downloads, uploads,
+        dynamic routes) comes from the proxy-identified user who owns the session,
+        so a copied session URL can't be used by another logged-in user.
+        """
+        if self._user is None:
+            return True
+        # Shiny Server Pro only sends credentials with the websocket.
+        header = credentials_header(request)
+        if header is None:
+            return True
+        return credentials_user(header) == self._user
 
     async def close(self, code: int = 1001) -> None:
         await self._conn.close(code, None)
@@ -1176,7 +1304,7 @@ class AppSession(Session):
                 while True:
                     message: str = await self._conn.receive()
                     if self._debug:
-                        print("RECV: " + message, flush=True)
+                        _print_debug("RECV: " + message)
 
                     try:
                         message_obj = json.loads(
@@ -1313,6 +1441,23 @@ class AppSession(Session):
                     keys[1], val, ResolvedId(keys[0]), self
                 )
 
+            # Checked after any input handler runs, so a client can't slip a value
+            # past it under a type whose handler passes values through unchanged
+            # (e.g. `shiny.number`).
+            for datapath in _datapaths(val):
+                # A file input's `datapath` is only set by the server (`uploadEnd`,
+                # or the `shiny.file` handler on bookmark restore, which records the
+                # files it copies). A client value naming any other path could point
+                # app code at any server file.
+                if not self._file_upload_manager.owns(datapath):
+                    raise ValueError(
+                        f"Input '{keys[0]}' sent a list of dicts with a `datapath` "
+                        "that this session didn't write. A list of dicts with a "
+                        "`datapath` key is treated as uploaded file info, so its paths "
+                        "must come from the server. If this is a custom input, rename "
+                        "its `datapath` key."
+                    )
+
             # The keys[0] value is already a fully namespaced id; make that explicit by
             # wrapping it in ResolvedId, otherwise self.input will throw an id
             # validation error.
@@ -1361,6 +1506,11 @@ class AppSession(Session):
             #   non-reactive context
             with session_context(handler_session), isolate():
                 value = await async_func(*message["args"])
+            # Encode here, so a value that can't be sent becomes an error response
+            # instead of closing the session and leaving the request unanswered
+            response = orjson.Fragment(
+                encode_or_raise(value, what=f"the response to '{message['method']}'")
+            )
         except Exception as e:
             # Safe error handling!
             if self.app.sanitize_errors and not isinstance(e, SafeException):
@@ -1369,7 +1519,7 @@ class AppSession(Session):
                 await self._send_error_response(message, str(e))
             return
 
-        await self._send_response(message, value)
+        await self._send_response(message, response)
 
     async def _send_response(self, message: ClientMessageOther, value: object) -> None:
         await self._send_message({"response": {"tag": message["tag"], "value": value}})
@@ -1381,7 +1531,7 @@ class AppSession(Session):
         async def uploadInit(file_infos: list[FileInfo]) -> dict[str, Jsonifiable]:
             with session_context(self):
                 if self._debug:
-                    print("Upload init: " + str(file_infos), flush=True)
+                    _print_debug("Upload init: " + str(file_infos))
 
                 # TODO: Don't alter message in place?
                 for fi in file_infos:
@@ -1416,7 +1566,12 @@ class AppSession(Session):
             self.input[ResolvedId(input_id)]._set(file_data)
 
             # This also occurs during input handler: shiny.file
-            self.input.set_serializer(input_id, serializer_file_input)
+            self.input.set_serializer(
+                input_id,
+                functools.partial(
+                    serializer_file_input, owns=self._file_upload_manager.owns
+                ),
+            )
 
             # Like R's @uploadEnd: scrub the nondeterministic tempdir out of the
             # value shown in test-mode snapshots.
@@ -1683,16 +1838,12 @@ class AppSession(Session):
                         )
                         if preprocess is not None:
                             try:
-                                val = await preprocess(val)
+                                val = await preprocess(decode_fragments(val))
                             except Exception as e:
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
                     for key, err in omq.test_errors.items():
-                        if isinstance(err, dict):
-                            message = cast("dict[str, Any]", err).get("message")
-                        else:
-                            message = str(err)
-                        outputs[str(key)] = {"__shiny_output_error__": message}
+                        outputs[str(key)] = {"__shiny_output_error__": err["message"]}
                     payload["output"] = _filter_snapshot_block(outputs, want_output)
 
                 if select_all or want_export is not None:
@@ -1706,7 +1857,7 @@ class AppSession(Session):
 
         return payload
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         self._outbound_message_queues.add_input_message(id, message)
         self._request_output_flush()
 
@@ -1729,24 +1880,31 @@ class AppSession(Session):
         msg: dict[str, object] = {"progress": {"type": type, "message": message}}
         self._send_message_sync(msg)
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
-        await self._send_message({"custom": {type: message}})
+    async def send_custom_message(
+        self,
+        type: str,
+        message: MappingOrFragment,
+    ) -> None:
+        encoded = orjson.Fragment(
+            encode_or_raise(message, what=f"custom message '{type}'")
+        )
+        await self._send_message({"custom": {type: encoded}})
 
     async def _send_message(self, message: dict[str, object]) -> None:
-        message_str = json.dumps(message)
-        if self._debug:
-            print(
-                "SEND: "
-                + re.sub(
-                    "(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", message_str + "\n"
-                ),
-                end="",
-                flush=True,
-            )
-        await self._conn.send(message_str)
+        await self._send_text(encode_message(message))
 
     def _send_message_sync(self, message: dict[str, object]) -> None:
-        _utils.run_coro_hybrid(self._send_message(message))
+        # Encode before the send is scheduled, so a value that can't be sent raises
+        # at the caller (e.g. `ui.notification_show()`) instead of in a future that
+        # nothing reads
+        _utils.run_coro_hybrid(self._send_text(encode_message(message)))
+
+    async def _send_text(self, text: str) -> None:
+        if self._debug:
+            _print_debug(
+                "SEND: " + re.sub("(?m)base64,[a-zA-Z0-9+/=]+", "[base64 data]", text)
+            )
+        await self._conn.send(text)
 
     def _print_error_message(self, message: str | Exception) -> None:
         print(str(message), file=sys.stderr)
@@ -2100,7 +2258,9 @@ class AppSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -2188,6 +2348,10 @@ class SessionProxy(Session):
         self._downloads = root_session._downloads
 
         self.bookmark = BookmarkProxy(self)
+
+    @property
+    def user_data(self) -> dict[str, Any]:
+        return self._root_session.user_data
 
     @property
     def user(self) -> str | None:
@@ -2287,7 +2451,7 @@ class SessionProxy(Session):
     def _process_ui(self, ui: TagChild) -> RenderedDeps:
         return self._root_session._process_ui(ui)
 
-    def send_input_message(self, id: str, message: dict[str, object]) -> None:
+    def send_input_message(self, id: str, message: MappingOrFragment) -> None:
         self._root_session.send_input_message(self.ns(id), message)
 
     def _send_insert_ui(
@@ -2301,7 +2465,11 @@ class SessionProxy(Session):
     def _send_progress(self, type: str, message: object) -> None:
         self._root_session._send_progress(type, message)  # pyright: ignore
 
-    async def send_custom_message(self, type: str, message: dict[str, object]) -> None:
+    async def send_custom_message(
+        self,
+        type: str,
+        message: MappingOrFragment,
+    ) -> None:
         await self._root_session.send_custom_message(type, message)
 
     def _increment_busy_count(self) -> None:
@@ -2329,7 +2497,9 @@ class SessionProxy(Session):
         self,
         name: str,
         handler: (
-            Callable[..., Jsonifiable] | Callable[..., Awaitable[Jsonifiable]] | None
+            Callable[..., object | orjson.Fragment]
+            | Callable[..., Awaitable[object | orjson.Fragment]]
+            | None
         ),
         *,
         _handler_session: Optional[Session] = None,
@@ -2399,6 +2569,115 @@ class SessionProxy(Session):
             )(fn)
 
         return wrapper
+
+
+def encode_message(message: dict[str, object]) -> str:
+    """
+    JSON-encode a whole message, raising a `TypeError` that names its keys (e.g.
+    "the 'notification' message") if it can't be encoded.
+    """
+    keys = ", ".join(f"'{key}'" for key in message)
+    return encode_or_raise(message, what=f"the {keys} message").decode()
+
+
+def encode_or_raise(value: object, *, what: str) -> bytes:
+    """
+    `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
+    that names `what` couldn't be sent (e.g. "the value of output 'plot'"). The
+    `orjson` error is kept as its cause, so the traceback also shows the `default=`
+    hook's own error (e.g. from a value's `isoformat()`).
+
+    Encoding where the value is handed over, rather than when the message is sent,
+    raises the error in the context that produced the value: an output's error shows
+    in that output, and a `send_custom_message()` or input update error is raised at
+    the caller.
+    """
+    try:
+        return encode_value(value)
+    except orjson.JSONEncodeError as e:
+        # `orjson` keeps the `default=` hook's clearer message as the cause
+        reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
+        raise TypeError(f"Can't send {what} to the browser: {reason}") from e
+
+
+def encode_value(value: object) -> bytes:
+    """
+    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
+    `TypeError`) if it can't be encoded.
+
+    `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
+    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
+    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
+    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
+    browser would round them anyway) and strings with lone surrogates.
+    """
+    return orjson.dumps(
+        value,
+        default=orjson_default,
+        option=orjson.OPT_NON_STR_KEYS,
+    )
+
+
+def orjson_default(value: object) -> object:
+    """
+    `orjson.dumps(default=)` hook for values `orjson` rejects.
+
+    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
+    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
+    doesn't turn iterables into lists, which would send a data frame as just its
+    column names. Named tuples become lists, as `json` sends them. Subclasses of
+    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
+    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
+    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
+    isn't a number type, becomes `bool`.
+    """
+    # Look numpy up rather than import it: it's optional, and a value can only be a
+    # `numpy.bool_` if numpy is already imported
+    numpy = sys.modules.get("numpy")
+    if numpy is not None and isinstance(value, numpy.bool_):
+        return bool(value)
+    if isinstance(value, numbers.Integral):
+        return int(value)
+    if isinstance(value, numbers.Real):
+        # `orjson` sends `NaN` and infinities as `null`
+        return float(value)
+    if isinstance(value, tuple):
+        return list(cast("tuple[object, ...]", value))
+    if isinstance(value, (datetime.date, datetime.time)):
+        # pandas' `NaT` is the only one not equal to itself
+        if value != value:
+            return None
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
+        return dict(cast("Mapping[object, object]", value))
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def _print_debug(text: str) -> None:
+    """
+    Print a `debug=True` log line. Characters the console can't show are escaped
+    (e.g. an emoji is printed as `\\U0001f600` when Windows sends output to a file
+    as cp1252), so logging never raises `UnicodeEncodeError` and stops a message.
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+
+
+def decode_fragments(value: object) -> object:
+    """
+    Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
+    the Python objects it encodes, for code that needs to read them (e.g. a data frame's
+    rows given to a `snapshot_preprocess()` function).
+    """
+    if isinstance(value, orjson.Fragment):
+        return orjson.loads(orjson.dumps(value))
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value)
+        return {key: decode_fragments(v) for key, v in items.items()}
+    if isinstance(value, list):
+        return [decode_fragments(v) for v in cast("list[object]", value)]
+    return value
 
 
 # ======================================================================================
@@ -3099,7 +3378,7 @@ class Outputs:
                             # Call the app's renderer function
                             value = await renderer.render()
 
-                    session._outbound_message_queues.set_value(output_name, value)
+                        session._outbound_message_queues.set_value(output_name, value)
 
                 except SilentOperationInProgressException:
                     session._send_progress(
@@ -3120,7 +3399,7 @@ class Outputs:
                     else:
                         err_msg = str(e)
                     # Register the outbound error message
-                    err_message = {
+                    err_message: OutputErrorMessage = {
                         "message": err_msg,
                         # TODO: is it possible to get the call?
                         "call": None,

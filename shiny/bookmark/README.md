@@ -392,23 +392,33 @@ It should return a JSON-serializable object or a special `shiny.bookmark.Unseria
 File inputs require special handling since they reference local files:
 
 ```python
-def serializer_file_input(value, state_dir):
+def serializer_file_input(value, state_dir, *, owns):
+    if value is None:
+        return None
     if state_dir is None:
         # For URL bookmarking, files can't be serialized
         return Unserializable()
 
-    # For server bookmarking, copy the file to the bookmark directory
-    datapath = Path(value["datapath"])
-    new_path = state_dir / datapath.name
+    ret = []
+    for file_info in value:
+        # Only copy files this session wrote (uploads and restored files)
+        if not owns(file_info["datapath"]):
+            raise ValueError("'datapath' is not a file this session wrote.")
 
-    # Copy the file to the bookmark directory
-    copyfile(datapath, new_path)
+        # For server bookmarking, copy the file to the bookmark directory
+        datapath = Path(file_info["datapath"])
+        new_path = state_dir / datapath.name
+        copyfile(datapath, new_path)
 
-    # Update the path in the value to be relative
-    value["datapath"] = new_path.name
+        # Save a relative path in a copy, so the live input keeps its full path
+        ret.append({**file_info, "datapath": new_path.name})
 
-    return value
+    return ret
 ```
+
+`owns` is the session's `FileUploadManager.owns`; the serializer is registered
+with `functools.partial(serializer_file_input, owns=...)`. See
+`shiny/bookmark/_serializers.py` for the full version.
 
 ## Module-Aware Serialization
 

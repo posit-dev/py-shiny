@@ -34,6 +34,10 @@ shapes are fixed by R Shiny. py-shiny's own TypeScript in `js/` (e.g.
   `cause_receive()`; `cause_disconnect()` sends `""`, which raises `ConnectionClosed`.
 - `AppSession.__init__` reads the `shiny-server-credentials` header (falling back
   to `rstudio-connect-credentials`) for `session.user`/`session.groups`.
+  `App._on_session_request_cb` 404s `/session/{id}/...` HTTP requests whose
+  credentials name a different user (`AppSession._request_from_session_user`);
+  requests without the header pass, because Shiny Server Pro only sends it on the
+  websocket.
 
 ## The message loop (`AppSession._run_impl`)
 
@@ -62,6 +66,10 @@ wrong-state message raises `ProtocolError`.
 - Keys may be `"id:type"`. The `type` part is passed through
   `shiny/input_handler.py` `input_handlers._process_value` (register with
   `input_handlers.add(type)`). More than one `:` raises `ValueError`.
+- After any input handler runs, a value shaped like file info (a list or tuple
+  of dicts) is checked: every dict with a non-`None` `datapath` must name a file
+  the session wrote (`FileUploadManager.owns()`, an exact string match), or `ValueError` closes the
+  session. See "Trusting `datapath`" below.
 - Every value is set with `Value._set(val, force=True)`: a value the client
   resends (e.g. `{priority: "event"}`) always invalidates dependents, matching
   R's `dedupe=FALSE`.
@@ -100,6 +108,30 @@ Built-in handlers are registered in `AppSession._init_message_handlers`:
 - Upload temp dirs are removed by an `on_ended` hook
   (`_register_session_ended_callbacks`).
 
+#### Trusting `datapath`
+
+App code opens `input.<id>()[0]["datapath"]`, so a `datapath` must only ever be
+a path the server wrote. The browser never sends one: `uploadInit` gets only
+`name`/`size`/`type` (any client `datapath` is overwritten), the path is built
+in `file_begin()` during the POST, and the file binding always sends its value
+typed as `shiny.file`. But any client can send any JSON for any input id, so:
+
+- `FileUploadManager` records the path of every file the session writes:
+  uploads (`file_begin()`) and files the `shiny.file` handler copies in on
+  bookmark restore (`add_owned_path()`). `owns(path)` is an exact string match.
+  Don't resolve the client path (`os.path.realpath()`): that touches the
+  filesystem, and on Windows a UNC path connects to the named host.
+- `_manage_inputs()` (`_datapaths()`) rejects a list/tuple of dicts holding a
+  `datapath` that isn't owned. A `None` `datapath` names no file and is skipped. It runs after input handlers because
+  `shiny.number` and `shiny.password` pass values through unchanged. Only that
+  shape and only the `datapath` key are matched: other shapes are left alone to
+  avoid false positives, and matching other keys would let a forged value dodge
+  the check by adding or dropping one.
+- `serializer_file_input` only copies owned files (see `bookmarking.md`).
+
+The server can't lock file input ids instead: it doesn't know which ids are
+file inputs until the first upload, and a forged value doesn't need one.
+
 ### HTTP side channel
 
 `_on_session_request_cb` runs `AppSession._handle_request` inside
@@ -112,8 +144,12 @@ session ids get a 404.
 
 ## Server -> client messages
 
-All of them go through `AppSession._send_message` (async, `json.dumps`, logs
-`SEND:` when `debug=True`) or `_send_message_sync`. The sync version uses
+All of them go through `AppSession._send_message` (async) or
+`_send_message_sync`. Both encode with `encode_message()`, which uses `orjson`
+and raises a `TypeError` naming the message's keys for values it can't encode
+(see Pitfalls), then hand the text to `_send_text()` (logs `SEND:` when
+`debug=True`, escaping characters the console can't show). The sync version
+encodes first, so the error is raised at its caller, then uses
 `_utils.run_coro_hybrid`, which runs the send right away up to its first await
 instead of scheduling a task. `SessionProxy` forwards everything to the root;
 only `send_input_message` (`ns(id)`), `set_message_handler`, and `dynamic_route`
@@ -291,8 +327,47 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Hidden-by-default outputs.** An output only renders after the client
   reports `.clientdata_output_<id>_hidden = False`. Server-only tests with
   `MockConnection` have to send that input, or pass `suspend_when_hidden=False`.
+- **One JSON encoder, no fallback.** `encode_value()` uses `orjson`: `NaN` and
+  `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
+  encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
+  rows) is embedded as it is. Values `orjson` rejects go through the
+  `orjson_default()` hook: number types (`numpy.int64`, `numpy.float64`) become
+  `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
+  `numpy.float64` `NaN` also becomes `null`; named tuples become lists;
+  `datetime`/`date`/`time` subclasses (pandas' `Timestamp`, which `orjson`
+  rejects) become ISO strings, and pandas' `NaT` becomes `null`.
+  Iterables are deliberately not turned into lists, which would send a pandas
+  `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
+  keys that are not exactly `str` (output ids are `ResolvedId`; pandas'
+  `value_counts().to_dict()` has `int` keys) are written as `json` writes them,
+  in the same single call. It costs about 1.7x on messages with many dict keys,
+  still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
+  a `NaN` key becomes `"null"`). There is deliberately no stdlib `json`
+  fallback: what `orjson` still rejects is either unencodable (a `set`, a
+  `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
+  rounds anyway; strings with lone surrogates, which aren't valid Unicode).
+  Values from app code are encoded where they're handed over, by
+  `encode_or_raise()`, so a failure is raised in the context that produced the
+  value, with a `TypeError` naming it: `OutBoundMessageQueues.set_value()` runs
+  inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
+  becomes that output's error (other outputs and the session are unaffected)
+  and the span records it, and
+  `send_custom_message()`, `add_input_message()` (behind `ui.update_*()`),
+  and every `_send_message_sync()` caller (notifications, modals, progress,
+  toasts, insert/remove UI) raise at their caller (so in an Effect they close
+  the session like any other Effect error). A `set_message_handler()`
+  handler's return value is encoded inside `_dispatch()`'s `try`, so one that
+  can't be sent becomes an error response to that request. `values` and the
+  queued input updates therefore hold `orjson.Fragment`s; `test_values` keeps
+  the raw values for snapshots. The `TypeError` chains `orjson`'s error as
+  its cause (`orjson` doesn't say where in the value it failed).
+  Code that reads a value with a `Fragment` in it
+  (e.g. a `snapshot_preprocess()` function) gets it through
+  `decode_fragments()`. Don't hand a `Fragment` to anything but
+  `encode_value()` or `orjson.dumps()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
-  large messages or backpressure finish later, and errors end up in the
-  ignored future, not raised at the call site.
+  large messages or backpressure finish later, and send errors end up in the
+  ignored future, not raised at the call site. Encoding errors are the
+  exception: they're raised before the send is scheduled.
 - **Session id is a bearer token.** `/session/{id}/...` routes trust the id
   alone, so never log it or expose it beyond what the protocol already sends.

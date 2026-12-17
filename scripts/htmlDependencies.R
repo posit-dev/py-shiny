@@ -25,16 +25,14 @@ find_root <- function(dir = getwd()) {
 .root <- find_root()
 
 source(file.path(.root, "scripts", "_functions_setup.R"))
+# _functions_deps.R calls withr at source time
+ensure_base_packages()
 source(file.path(.root, "scripts", "_functions_deps.R"))
 source(file.path(.root, "scripts", "_functions_sass.R"))
 package_ref <- source(file.path(.root, "scripts", "_pkg-sources.R"))$value
 
 
 # Setup clean package environment ---------------------------------------------------
-if (!requireNamespace("withr", quietly = TRUE)) {
-  message("Installing withr")
-  install.packages("withr", quiet = TRUE)
-}
 library(withr)
 
 local_temp_libpaths("replace")

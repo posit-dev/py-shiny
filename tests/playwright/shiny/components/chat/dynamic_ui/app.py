@@ -5,4 +5,4 @@ chat = ui.Chat(id="chat")
 
 @render.ui
 def chat_output():
-    return chat.ui(messages=["A starting message"])
+    return chat.ui(greeting="A starting message")

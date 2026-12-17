@@ -51,7 +51,7 @@ def test_add_test_forwards_options(captured_generate: dict[str, Any]) -> None:
             "--provider",
             "openai",
             "--model",
-            "gpt-5",
+            "gpt-sol",
         ],
     )
 
@@ -60,7 +60,7 @@ def test_add_test_forwards_options(captured_generate: dict[str, Any]) -> None:
         "app_file": "myapp.py",
         "output_file": "test_myapp.py",
         "provider": "openai",
-        "model": "gpt-5",
+        "model": "gpt-sol",
     }
 
 

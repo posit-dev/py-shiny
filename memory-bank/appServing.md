@@ -82,7 +82,9 @@ dir `fileupload-*`, removed via `on_ended(rm_upload_dir)`). Protocol, per the
 module comment: `uploadInit` message -> `create_upload_operation` returns a
 job id and `session/<id>/upload/<job>?w=` URL -> one POST per file (each
 `with upload_op:` opens the next file, named `<n><ext>`) -> `uploadEnd`
-message calls `finish()`, which errors if not all files arrived.
+message calls `finish()`, which errors if not all files arrived. The manager
+also records every path it writes (`owns()`); only those may appear as a file
+input's `datapath` (see "Trusting `datapath`" in `sessionMessaging.md`).
 
 ## `shiny` CLI (`shiny/_main/`)
 

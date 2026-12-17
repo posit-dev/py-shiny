@@ -46,6 +46,7 @@ def test_validate_chat_basic(page: Page, local_app: ShinyAppProc) -> None:
         mod.expect_greeting_to_exist()
 
         mod.chat.set_user_input(f"Hi {mod.id}.")
+        expect(mod.chat.loc_input_button).to_be_enabled()
         mod.chat.send_user_input()
 
         mod.expect_last_message_icon_to_have_classes()

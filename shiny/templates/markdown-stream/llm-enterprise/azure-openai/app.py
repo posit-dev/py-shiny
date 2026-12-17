@@ -13,8 +13,8 @@ from shiny.express import input, ui
 load_dotenv()
 chat_client = ChatAzureOpenAI(
     endpoint="https://my-endpoint.openai.azure.com",
-    deployment_id="gpt-4o-mini",
-    api_version="2024-08-01-preview",
+    deployment_id="gpt-6.2-sol",
+    api_version="2025-04-01-preview",
 )
 
 

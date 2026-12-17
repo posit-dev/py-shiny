@@ -5,15 +5,24 @@ from __future__ import annotations
 import contextlib
 import time
 from contextvars import ContextVar
-from typing import Any, Generator, Union
+from typing import TYPE_CHECKING, Any, Generator, Union
 
 from opentelemetry import context as otel_context
 from opentelemetry import trace
-
-# There is no public API for get_logger_provider.
-# Use private module, similar to logfire: https://github.com/pydantic/logfire/blob/ac3f23b5c03675d6c0f95e037f2a5eab0420f09d/logfire/_internal/logs.py#L11
-from opentelemetry._logs import LogRecord, SeverityNumber, get_logger_provider
 from opentelemetry.trace import Tracer
+
+if TYPE_CHECKING:
+    # The locked opentelemetry-api predates the public module, so type checkers
+    # read the same names from the private one.
+    from opentelemetry._logs import LogRecord, SeverityNumber, get_logger_provider
+else:
+    try:
+        # opentelemetry-api 1.46.0+ makes the logs API public and warns on
+        # import of the private `opentelemetry._logs`.
+        from opentelemetry.logs import LogRecord, SeverityNumber, get_logger_provider
+    except ImportError:
+        # Older versions only have the private module, similar to logfire: https://github.com/pydantic/logfire/blob/ac3f23b5c03675d6c0f95e037f2a5eab0420f09d/logfire/_internal/logs.py#L11
+        from opentelemetry._logs import LogRecord, SeverityNumber, get_logger_provider
 
 from ._constants import ATTR_SESSION_ID, TRACER_NAME
 

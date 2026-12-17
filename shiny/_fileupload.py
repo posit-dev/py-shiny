@@ -54,6 +54,7 @@ class FileUploadOperation:
         file_info["datapath"] = os.path.join(
             self._dir, str(self._n_uploaded) + file_ext
         )
+        self._parent.add_owned_path(file_info["datapath"])
         self._current_file_obj = open(file_info["datapath"], "ab")
 
     # Finish uploading one of the files.
@@ -91,6 +92,9 @@ class FileUploadManager:
         # TODO: Remove basedir when app exits.
         self._basedir: str = tempfile.mkdtemp(prefix="fileupload-")
         self._operations: dict[str, FileUploadOperation] = {}
+        # Paths of every file this session wrote: uploads and files restored
+        # from a bookmark. Only these may appear as a file input's `datapath`.
+        self._owned_paths: set[str] = set()
 
     def create_upload_operation(self, file_infos: List[FileInfo]) -> str:
         job_id = _utils.rand_hex(12)
@@ -103,6 +107,19 @@ class FileUploadManager:
             return self._operations[id]
         else:
             return None
+
+    def add_owned_path(self, path: str) -> None:
+        self._owned_paths.add(path)
+
+    def owns(self, path: object) -> bool:
+        """
+        Whether `path` is a file this session wrote.
+
+        An exact string match. Clients send back the exact path the server gave
+        them, and resolving a client path (e.g. with `os.path.realpath()`) would
+        touch the filesystem; on Windows a UNC path would connect to that host.
+        """
+        return isinstance(path, str) and path in self._owned_paths
 
     def on_job_finished(self, job_id: str) -> None:
         del self._operations[job_id]

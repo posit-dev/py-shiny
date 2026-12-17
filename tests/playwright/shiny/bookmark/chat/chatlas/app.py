@@ -1,4 +1,5 @@
 import chatlas
+from shinychat import chat_greeting
 
 from shiny.express import ui
 
@@ -13,7 +14,7 @@ ui.page_opts(
 chat = ui.Chat(id="chat")
 
 # Display it
-chat.ui(messages=["""Welcome!"""])
+chat.ui(greeting=chat_greeting("Welcome!", persistent=True))
 
 # Goal: Test that chatlas is serializied and deserialized correctly.
 #
