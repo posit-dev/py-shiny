@@ -181,6 +181,13 @@ Beyond PEP 8 and standard Python conventions, the following style preferences ar
 - Inline single-use attribute/configuration values directly at point of use
 - Document constants with docstrings explaining their purpose
 
+### Dependencies in `pyproject.toml`
+
+- Write only the requirement line. Don't add a comment above it that explains
+  the version floor, the platform marker, or why the dependency is there; put
+  the reason in the commit message and PR description.
+- Leave the comments already in the file alone.
+
 ### Error Handling
 
 - Be explicit about which exceptions are caught and why
