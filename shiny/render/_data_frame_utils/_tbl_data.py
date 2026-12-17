@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Callable, List, SupportsIndex, TypedDict,
 
 import narwhals.stable.v1 as nw
 
-from ..._json import python_to_json
+from ..._json import python_to_json, to_json_default
 from ..._typing_extensions import TypeIs
 from ...session import Session, require_active_session
 from ...types import JsonFragment, Jsonifiable, JsonifiableDict, ListOrTuple
@@ -261,10 +261,15 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     # shortcut: assumes the type decides UI-ness; revisit if an instance can gain
     # `tagify()` on its own
     non_ui_types: set[type] = set()
+    # Value types `to_json_default()` can't encode, so they're sent as `str()`
+    # without raising and catching an error for every cell
+    str_types: set[type] = set()
 
-    # Collect all html deps and dedupe them. Send the html separately from its deps
-    # Otherwise, serialize as `str()`
-    def data_frame_to_json_default(val: object) -> Jsonifiable:
+    # Collect all html deps and dedupe them. Send the html separately from its deps.
+    # Otherwise, encode as Shiny encodes any value it sends (e.g. a pandas
+    # `Timestamp` as ISO 8601 text, like a `datetime`, and `NaT` as `null`, like a
+    # missing value from polars), or as `str()` if it can't be sent
+    def data_frame_to_json_default(val: object) -> object:
         nonlocal session
         val_type = type(val)
         if val_type not in non_ui_types and ui_must_be_processed(val):
@@ -282,8 +287,12 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
             cell_html_obj: CellHtml = as_cell_html(processed_ui)
             return cast(JsonifiableDict, cell_html_obj)
 
-        # All other values are serialized as strings
         non_ui_types.add(val_type)
+        if val_type not in str_types:
+            try:
+                return to_json_default(val)
+            except TypeError:
+                str_types.add(val_type)
         return str(val)
 
     payload = python_to_json(

@@ -348,7 +348,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "a",
                 "a",
                 True,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -367,7 +367,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "b",
                 "a",
                 False,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -764,3 +764,21 @@ def test_dtype_coverage():
         errs.append(f"Missing: {dtype_name}")
 
     assert not errs, "Missing narwhals dtype implementations:\n" + "\n".join(errs)
+
+
+def test_serialize_frame_dates_match_across_pandas_and_polars():
+    when = [datetime(2026, 1, 2, 9, 30), None]
+    pandas_rows = serialize_frame(pd.DataFrame({"when": when}))
+    polars_rows = serialize_frame(pl.DataFrame({"when": when}))
+
+    # A pandas `Timestamp` is ISO 8601 text, like a `datetime`, and `NaT` is `null`
+    # (an empty cell), not the text "NaT"
+    expected = '[["2026-01-02T09:30:00"],[null]]'
+    assert pandas_rows["data"].to_str() == expected
+    assert polars_rows["data"].to_str() == expected
+
+
+def test_serialize_frame_sends_unencodable_cells_as_text():
+    rows = serialize_frame(pd.DataFrame({"d": [Decimal("1.5")] * 2}))
+
+    assert rows["data"].to_python() == [["1.5"], ["1.5"]]
