@@ -9,8 +9,6 @@ __all__ = (
     "input_select",
     "input_selectize",
 )
-import copy
-from json import dumps
 from typing import Any, Mapping, Optional, Union, cast
 
 from htmltools import Tag, TagAttrs, TagChild, TagList, css, div, tags
@@ -18,6 +16,7 @@ from htmltools import Tag, TagAttrs, TagChild, TagList, css, div, tags
 from .._docstring import add_example
 from ..bookmark import restore_input
 from ..module import resolve_id
+from ..session._session import encode_value
 from ._html_deps_external import selectize_deps
 from ._utils import JSEval, extract_js_keys, shiny_input_label
 
@@ -273,10 +272,10 @@ def _input_select_impl(
             (
                 TagList(
                     tags.script(
-                        dumps(opts),
+                        encode_value(opts).decode(),
                         type="application/json",
                         data_for=resolved_id,
-                        data_eval=dumps(extract_js_keys(opts)),
+                        data_eval=encode_value(extract_js_keys(opts)).decode(),
                     ),
                     selectize_deps(),
                 )
@@ -301,8 +300,8 @@ def _resolve_remove_button(remove_button: Optional[bool], multiple: bool) -> boo
 def _update_options(
     options: dict[str, Any], remove_button: bool, multiple: bool
 ) -> dict[str, Any]:
-    opts = copy.deepcopy(options)
-    plugins = opts.get("plugins", [])
+    opts = dict(options)
+    plugins = list(opts.get("plugins", []))
 
     if remove_button:
         if multiple:

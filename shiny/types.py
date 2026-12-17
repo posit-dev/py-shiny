@@ -14,6 +14,8 @@ __all__ = (
     "SilentCancelOutputException",
 )
 
+import datetime
+import uuid
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -370,30 +372,43 @@ class BrushInfo(TypedDict):
     # .nonce: float
 
 
-# https://github.com/python/cpython/blob/df1eec3dae3b1eddff819fd70f58b03b3fbd0eda/Lib/json/encoder.py#L77-L95
-# +-------------------+---------------+
-# | Python            | JSON          |
-# +===================+===============+
-# | dict              | object        |
-# +-------------------+---------------+
-# | list, tuple       | array         |
-# +-------------------+---------------+
-# | str               | string        |
-# +-------------------+---------------+
-# | int, float        | number        |
-# +-------------------+---------------+
-# | True              | true          |
-# +-------------------+---------------+
-# | False             | false         |
-# +-------------------+---------------+
-# | None              | null          |
-# +-------------------+---------------+
+# Types that `shiny.session._session.encode_value()` (backed by `orjson`) encodes to
+# JSON. `datetime.datetime` is a subclass of `datetime.date`, so `datetime.date` covers
+# both.
+#
+# +-------------------------+---------------+
+# | Python                  | JSON          |
+# +=========================+===============+
+# | Mapping                 | object        |
+# +-------------------------+---------------+
+# | list, tuple             | array         |
+# +-------------------------+---------------+
+# | str                     | string        |
+# +-------------------------+---------------+
+# | int, float              | number        |
+# +-------------------------+---------------+
+# | True                    | true          |
+# +-------------------------+---------------+
+# | False                   | false         |
+# +-------------------------+---------------+
+# | None                    | null          |
+# +-------------------------+---------------+
+# | orjson.Fragment         | raw JSON      |
+# +-------------------------+---------------+
+# | date, datetime, time    | ISO 8601 str  |
+# +-------------------------+---------------+
+# | uuid.UUID               | string        |
+# +-------------------------+---------------+
 Jsonifiable = Union[
     str,
     int,
     float,
     bool,
     None,
+    orjson.Fragment,
+    datetime.date,
+    datetime.time,
+    uuid.UUID,
     # Read-only `Sequence`/`Mapping` rather than invariant `List`/`Dict`, so values
     # like `dict[str, int]` type-check. The trade-off: type checkers also accept
     # other sequences (`range`, `deque`, `bytes`, ...), but only `list` and `tuple`

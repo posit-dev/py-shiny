@@ -35,7 +35,8 @@ from .._utils import drop_none
 from ..input_handler import input_handlers
 from ..module import ResolvedId, resolve_id
 from ..session import require_active_session, session_context
-from ..types import ActionButtonValue
+from ..session._session import encode_value
+from ..types import ActionButtonValue, Jsonifiable
 from ._input_check_radio import ChoicesArg, _generate_options
 from ._input_date import _as_date_attr
 from ._input_select import SelectChoicesArg, _normalize_choices, _render_choices
@@ -749,7 +750,7 @@ def update_selectize(
     label: Optional[TagChild] = None,
     choices: Optional[SelectChoicesArg] = None,
     selected: Optional[str | list[str]] = None,
-    options: Optional[dict[str, str | float | JSEval]] = None,
+    options: Optional[dict[str, Jsonifiable | JSEval]] = None,
     server: bool = False,
     session: Optional[Session] = None,
 ) -> None:
@@ -795,10 +796,10 @@ def update_selectize(
 
     if options is not None:
         cfg = tags.script(
-            json.dumps(options),
+            encode_value(options).decode(),
             type="application/json",
             data_for=resolve_id(id),
-            data_eval=json.dumps(extract_js_keys(options)),
+            data_eval=encode_value(extract_js_keys(options)).decode(),
         )
         session.send_input_message(id, {"config": cfg.get_html_string()})
 
