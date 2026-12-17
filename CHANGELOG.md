@@ -5,6 +5,12 @@ All notable changes to Shiny for Python will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Improvements
+
+* `ui.output_text()`, `ui.output_code()`, `ui.output_plot()`, `ui.output_image()`, and `ui.output_data_frame()` now accept HTML attributes as keyword arguments (e.g. `class_="my-class"`) and apply them to the output container, like `ui.output_ui()` and `ui.output_table()` already did. In Express, the same attributes can be given to `@render.text`, `@render.code`, `@render.plot`, `@render.image`, and `@render.data_frame` with `@output_args()` (#525).
+
 ## [1.10.1] - 2026-12-11
 
 ### Bug fixes

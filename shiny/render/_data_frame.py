@@ -7,7 +7,7 @@ import warnings
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Union, cast
 
 import orjson
-from htmltools import Tag
+from htmltools import Tag, TagAttrValue
 
 from .. import otel, reactive, ui
 from .._docstring import add_example
@@ -946,8 +946,8 @@ class data_frame(
         )
         return
 
-    def auto_output_ui(self) -> Tag:
-        return ui.output_data_frame(id=self.output_id)
+    def auto_output_ui(self, **kwargs: TagAttrValue) -> Tag:
+        return ui.output_data_frame(id=self.output_id, **kwargs)
 
     def __init__(
         self,

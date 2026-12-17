@@ -1,7 +1,8 @@
 import textwrap
+from typing import Callable
 
 import pytest
-from htmltools import HTMLDocument, TagList, tags
+from htmltools import HTMLDocument, Tag, TagList, tags
 
 from shiny import ui
 from shiny._deprecated import ShinyDeprecationWarning
@@ -220,3 +221,31 @@ def test_output_text_verbatim_warns_deprecated():
 
     # Still renders the same markup as its replacement, `ui.output_code()`.
     assert str(verbatim) == str(ui.output_code("txt", placeholder=False))
+
+
+@pytest.mark.parametrize(
+    "output_fn, output_class",
+    [
+        (ui.output_text, "shiny-text-output"),
+        (ui.output_code, "shiny-text-output"),
+        (ui.output_plot, "shiny-image-output shiny-plot-output"),
+        (ui.output_image, "shiny-image-output"),
+        (ui.output_table, "shiny-html-output"),
+        (ui.output_ui, "shiny-html-output"),
+    ],
+)
+def test_output_attrs(output_fn: Callable[..., Tag], output_class: str):
+    x = output_fn("out", class_="my-class", data_foo="bar")
+    assert {*output_class.split(), "my-class"} <= set(x.attrs["class"].split())
+    assert x.attrs["data-foo"] == "bar"
+
+
+def test_output_image_style_attr():
+    x = ui.output_image("out", style="border: 1px solid red;")
+    assert x.attrs["style"] == "width:100%;height:400px; border: 1px solid red;"
+
+
+def test_output_data_frame_attrs():
+    x = ui.output_data_frame("out", class_="my-class", data_foo="bar")
+    assert "my-class" in x.attrs["class"].split()
+    assert x.attrs["data-foo"] == "bar"

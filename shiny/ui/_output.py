@@ -44,6 +44,7 @@ def output_plot(
     hover: bool | HoverOpts = False,
     brush: bool | BrushOpts = False,
     fill: bool | MISSING_TYPE = MISSING,
+    **kwargs: TagAttrValue,
 ) -> Tag:
     """
     Create a output container for a static plot.
@@ -94,6 +95,8 @@ def output_plot(
         Whether or not to allow the plot output to grow/shrink to fit a fillable
         container with an opinionated height (e.g., :func:`~shiny.ui.page_fillable`). If
         no `fill` value is provided, it will default to the inverse of `inline`.
+    **kwargs
+        Attributes to be applied to the output container.
 
     Returns
     -------
@@ -117,6 +120,7 @@ def output_plot(
         hover=hover,
         brush=brush,
         fill=fill,
+        **kwargs,
     )
     res.add_class("shiny-plot-output")
     return res
@@ -134,6 +138,7 @@ def output_image(
     hover: bool | HoverOpts = False,
     brush: bool | BrushOpts = False,
     fill: bool = False,
+    **kwargs: TagAttrValue,
 ) -> Tag:
     """
     Create a output container for a static image.
@@ -180,6 +185,8 @@ def output_image(
     fill
         Whether or not to allow the image output to grow/shrink to fit a fillable
         container with an opinionated height (e.g., :func:`~shiny.ui.page_fillable`).
+    **kwargs
+        Attributes to be applied to the output container.
 
     Returns
     -------
@@ -224,12 +231,8 @@ def output_image(
         brush["id"] = id_resolved + "_brush"
         args.update(**format_opt_names(brush, "brush"))
 
-    container = func(
-        id=id_resolved,
-        class_="shiny-image-output",
-        style=style,
-        **args,
-    )
+    output_attrs: TagAttrs = {"class": "shiny-image-output", "style": style}
+    container = func(output_attrs, id=id_resolved, **args, **kwargs)
     if fill:
         container = as_fill_item(container)
 
@@ -238,7 +241,10 @@ def output_image(
 
 @add_example()
 def output_text(
-    id: str, inline: bool = False, container: Optional[TagFunction] = None
+    id: str,
+    inline: bool = False,
+    container: Optional[TagFunction] = None,
+    **kwargs: TagAttrValue,
 ) -> Tag:
     """
     Create a output container for some text.
@@ -251,6 +257,8 @@ def output_text(
         If ``True``, the result is displayed inline.
     container
         A Callable that returns the output container.
+    **kwargs
+        Attributes to be applied to the output container.
 
     Returns
     -------
@@ -269,11 +277,12 @@ def output_text(
 
     if not container:
         container = tags.span if inline else tags.div
-    return container(id=resolve_id(id), class_="shiny-text-output")
+    output_attrs: TagAttrs = {"class": "shiny-text-output"}
+    return container(output_attrs, id=resolve_id(id), **kwargs)
 
 
 @add_example()
-def output_code(id: str, placeholder: bool = True) -> Tag:
+def output_code(id: str, placeholder: bool = True, **kwargs: TagAttrValue) -> Tag:
     """
     Create a output container for code (monospaced text).
 
@@ -288,6 +297,8 @@ def output_code(id: str, placeholder: bool = True) -> Tag:
         If the output is empty or ``None``, should an empty rectangle be displayed to
         serve as a placeholder? (This does not affect behavior when the output is
         nonempty.)
+    **kwargs
+        Attributes to be applied to the output container.
 
     Returns
     -------
@@ -301,7 +312,7 @@ def output_code(id: str, placeholder: bool = True) -> Tag:
     """
 
     cls = "shiny-text-output" + (" noplaceholder" if not placeholder else "")
-    return tags.pre(id=resolve_id(id), class_=cls)
+    return tags.pre({"class": cls}, id=resolve_id(id), **kwargs)
 
 
 @no_example()
@@ -342,7 +353,7 @@ def output_text_verbatim(id: str, placeholder: bool = False) -> Tag:
     )
 
     cls = "shiny-text-output" + (" noplaceholder" if not placeholder else "")
-    return tags.pre(id=resolve_id(id), class_=cls)
+    return tags.pre({"class": cls}, id=resolve_id(id))
 
 
 @add_example()
