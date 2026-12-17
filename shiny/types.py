@@ -33,7 +33,6 @@ from typing import (
 
 from htmltools import TagChild
 
-from . import _json
 from ._docstring import add_example
 from ._json import JsonFragment, Jsonifiable, JsonifiableDict
 from ._typing_extensions import NotRequired, TypedDict
@@ -371,9 +370,8 @@ class BrushInfo(TypedDict):
     # .nonce: float
 
 
-MappingOrFragment = Union[Mapping[str, object], JsonFragment, _json.Fragment]
+MappingOrFragment = Union[Mapping[str, object], JsonFragment]
 """
 A message to send to the browser: a mapping with `str` keys, or JSON that is already
-encoded, wrapped in a :class:`~shiny.types.JsonFragment`. (A `meteorjson.Fragment`
-or `orjson.Fragment` is accepted too.)
+encoded, wrapped in a :class:`~shiny.types.JsonFragment`.
 """

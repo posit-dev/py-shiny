@@ -1,14 +1,19 @@
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Callable, Mapping, get_args
 
 import meteorjson
 import orjson
 import pytest
 
 from shiny import _json, types
-from shiny._json import decode_fragments, encode_value
+from shiny._json import decode_fragments, python_to_json
+from shiny.bookmark._utils import from_json_str, to_json_str
+from shiny.express._stub_session import ExpressStubSession
+from shiny.session._session import AppSession, Session, SessionProxy
 from shiny.types import JsonFragment
 
 
@@ -26,8 +31,7 @@ def load_json_module_copy(name: str) -> ModuleType:
 
 def test_uses_meteorjson():
     assert _json.Fragment is meteorjson.Fragment
-    assert _json.dumps is meteorjson.dumps
-    assert _json.loads is meteorjson.loads
+    assert _json.json_library is meteorjson
 
 
 def test_uses_pyodides_bundled_orjson_on_emscripten(monkeypatch: pytest.MonkeyPatch):
@@ -36,22 +40,21 @@ def test_uses_pyodides_bundled_orjson_on_emscripten(monkeypatch: pytest.MonkeyPa
     on_emscripten = load_json_module_copy("_json_on_emscripten")
 
     assert on_emscripten.Fragment is orjson.Fragment
-    assert on_emscripten.dumps is orjson.dumps
-    assert on_emscripten.loads is orjson.loads
+    assert on_emscripten.json_library is orjson
 
 
 def test_json_fragment_is_embedded_when_the_library_is_orjson(
     monkeypatch: pytest.MonkeyPatch,
 ):
     # As on Pyodide (e.g. Shinylive)
-    for name in ("Fragment", "JSONEncodeError", "dumps", "loads"):
+    for name in ("Fragment", "JSONDecodeError", "JSONEncodeError"):
         monkeypatch.setattr(_json, name, getattr(orjson, name))
-    for name in ("OPT_NON_STR_KEYS", "OPT_SORT_KEYS"):
-        monkeypatch.setattr(_json, name, getattr(orjson, name))
+    for name in ("dumps", "loads", "OPT_NON_STR_KEYS", "OPT_SORT_KEYS"):
+        monkeypatch.setattr(_json, f"_{name}", getattr(orjson, name))
 
     value = {"a": JsonFragment("[1]"), "b": [JsonFragment(b"2")]}
 
-    assert encode_value(value) == b'{"a":[1],"b":[2]}'
+    assert python_to_json(value) == b'{"a":[1],"b":[2]}'
 
 
 def test_types_re_exports_the_json_names():
@@ -117,10 +120,10 @@ def test_json_fragment_has_no_value_attribute():
 
 
 @pytest.mark.parametrize("value", ["[[1],[2]]", b"[[1],[2]]"])
-def test_json_fragment_to_fragment_is_embedded_by_the_json_library(
+def test_json_fragment_library_fragment_is_embedded_by_the_json_library(
     value: "str | bytes",
 ):
-    native = JsonFragment(value).to_fragment()
+    native = _json.get_fragment(JsonFragment(value))
 
     assert type(native) is meteorjson.Fragment
     assert meteorjson.dumps({"rows": native}) == b'{"rows":[[1],[2]]}'
@@ -139,23 +142,18 @@ def test_json_fragment_has_no_dumps():
     assert not hasattr(JsonFragment, "dumps")
 
 
-@pytest.mark.parametrize("value", ALREADY_ENCODED[2:], ids=ALREADY_ENCODED_IDS[2:])
-def test_is_fragment(value: object):
-    assert _json.is_fragment(value)
-
-
-@pytest.mark.parametrize("value", ["[1]", b"[1]", [1], {"a": 1}, None, 1])
-def test_is_fragment_is_false_for_other_values(value: object):
-    assert not _json.is_fragment(value)
-
-
-def test_is_fragment_does_not_import_orjson(monkeypatch: pytest.MonkeyPatch):
+def test_get_fragment_does_not_import_orjson(monkeypatch: pytest.MonkeyPatch):
     # Shiny doesn't install `orjson`; a value can only be an `orjson.Fragment` if
     # the app imported `orjson` itself
     monkeypatch.delitem(sys.modules, "orjson")
 
-    assert not _json.is_fragment("[1]")
+    assert _json.get_fragment("[1]") is None
     assert "orjson" not in sys.modules
+
+
+def test_get_fragment_is_the_only_fragment_helper():
+    assert not hasattr(_json, "is_fragment")
+    assert not hasattr(JsonFragment, "_to_fragment")
 
 
 def test_fragment_text_helper_is_gone():
@@ -167,18 +165,25 @@ def test_json_fragment_keeps_a_library_fragment_without_copying_it():
 
     fragment = JsonFragment(native)
 
-    assert fragment.to_fragment() is native
-    assert JsonFragment(fragment).to_fragment() is native
+    assert _json.get_fragment(fragment) is native
+    assert _json.get_fragment(JsonFragment(fragment)) is native
     assert repr(fragment) == "JsonFragment(b'[[1],[2]]')"
 
 
 @pytest.mark.parametrize("text", ["[1]", b"[1]"])
-def test_json_fragment_keeps_text_without_copying_it(text: "str | bytes"):
+def test_json_fragment_makes_its_library_fragment_once(text: "str | bytes"):
     fragment = JsonFragment(text)
 
-    kept = fragment.to_str() if isinstance(text, str) else fragment.to_bytes()
-    assert kept is text
-    assert JsonFragment(fragment).to_fragment() is not None
+    native = _json.get_fragment(fragment)
+    assert type(native) is meteorjson.Fragment
+    assert _json.get_fragment(fragment) is native
+    assert _json.get_fragment(JsonFragment(fragment)) is native
+
+
+def test_json_fragment_keeps_only_the_library_fragment():
+    assert JsonFragment.__slots__ == ("_fragment",)
+    assert not hasattr(JsonFragment("[1]"), "_kind")
+    assert not hasattr(JsonFragment("[1]"), "_value")
 
 
 def test_json_fragment_has_no_loads():
@@ -186,22 +191,22 @@ def test_json_fragment_has_no_loads():
 
 
 @pytest.mark.parametrize("value", ALREADY_ENCODED[2:], ids=ALREADY_ENCODED_IDS[2:])
-def test_as_fragment_gives_the_json_librarys_fragment(value: object):
-    native = _json.as_fragment(value)
+def test_get_fragment_gives_the_json_librarys_fragment(value: object):
+    native = _json.get_fragment(value)
 
     assert type(native) is meteorjson.Fragment
     assert meteorjson.dumps(native) == b"[1]"
 
 
 @pytest.mark.parametrize("value", ["[1]", b"[1]", [1], {"a": 1}, None, 1])
-def test_as_fragment_is_none_for_other_values(value: object):
-    assert _json.as_fragment(value) is None
+def test_get_fragment_is_none_for_other_values(value: object):
+    assert _json.get_fragment(value) is None
 
 
-def test_as_fragment_returns_a_library_fragment_itself():
+def test_get_fragment_returns_a_library_fragment_itself():
     native = meteorjson.Fragment(b"[1]")
 
-    assert _json.as_fragment(native) is native
+    assert _json.get_fragment(native) is native
 
 
 @pytest.mark.parametrize("value", ALREADY_ENCODED[2:], ids=ALREADY_ENCODED_IDS[2:])
@@ -212,18 +217,89 @@ def test_decode_fragments_decodes_nested_fragments(value: object):
 def test_the_session_module_no_longer_defines_the_json_encoder():
     from shiny.session import _session
 
-    for name in ("encode_value", "meteorjson_default", "decode_fragments"):
-        assert not hasattr(_session, name)
+    for name in (
+        "python_to_json",
+        "json_to_python",
+        "to_json_default",
+        "decode_fragments",
+    ):
+        assert getattr(_session, name, None) in (None, getattr(_json, name))
 
 
-def test_as_fragment_return_type_is_narrowed_by_its_argument():
-    # Pyright and pyrefly check these return types: without the overloads, each
-    # `return` would be an error, as the result could be `None`
-    def of_json_fragment() -> "orjson.Fragment | meteorjson.Fragment":
-        return _json.as_fragment(JsonFragment("[1]"))
+def test_json_fragment_has_no_public_to_fragment():
+    # It would put the JSON library's own `Fragment` type in the public API
+    assert not hasattr(JsonFragment, "to_fragment")
 
-    def of_library_fragment() -> "orjson.Fragment | meteorjson.Fragment":
-        return _json.as_fragment(meteorjson.Fragment(b"[1]"))
 
-    assert meteorjson.dumps(of_json_fragment()) == b"[1]"
-    assert meteorjson.dumps(of_library_fragment()) == b"[1]"
+def test_default_hook_is_named_for_any_json_library():
+    assert hasattr(_json, "to_json_default")
+    assert not hasattr(_json, "meteorjson_default")
+
+
+def test_mapping_or_fragment_leaves_out_the_library_fragment():
+    assert get_args(types.MappingOrFragment) == (Mapping[str, object], JsonFragment)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        Session.set_message_handler,
+        AppSession.set_message_handler,
+        SessionProxy.set_message_handler,
+        ExpressStubSession.set_message_handler,
+    ],
+)
+def test_message_handler_type_names_json_fragment(method: Callable[..., object]):
+    handler = str(inspect.get_annotations(method)["handler"])
+    assert "JsonFragment" in handler
+    assert "_json.Fragment" not in handler
+
+
+@pytest.mark.parametrize("inner", ["[1,2]", b"[1,2]"])
+def test_json_fragment_of_encoded_value_with_a_nested_fragment(inner: "str | bytes"):
+    # Shiny's queues wrap encoded messages that contain fragments; reading the outer
+    # one gives the full text, with the inner one embedded as it is
+    outer = JsonFragment(python_to_json({"rows": JsonFragment(inner), "n": 3}))
+
+    assert outer.to_str() == '{"rows":[1,2],"n":3}'
+    assert outer.to_bytes() == b'{"rows":[1,2],"n":3}'
+    assert outer.to_python() == {"rows": [1, 2], "n": 3}
+
+
+def test_json_fragment_wrapped_twice_reads_like_the_inner_one():
+    inner = JsonFragment('{"a":[1,2]}')
+    outer = JsonFragment(JsonFragment(inner))
+
+    assert outer.to_str() == inner.to_str() == '{"a":[1,2]}'
+    assert outer.to_bytes() == inner.to_bytes()
+    assert outer.to_python() == inner.to_python() == {"a": [1, 2]}
+    assert python_to_json({"x": outer}) == b'{"x":{"a":[1,2]}}'
+
+
+def test_dumps_and_loads_are_private():
+    # Encode and decode through `python_to_json()` and `json_to_python()`
+    for name in ("dumps", "loads", "OPT_NON_STR_KEYS", "OPT_SORT_KEYS"):
+        assert not hasattr(_json, name)
+
+
+def test_python_to_json_sort_keys():
+    assert _json.python_to_json({"b": 1, "a": 2}) == b'{"b":1,"a":2}'
+    assert _json.python_to_json({"b": 1, "a": 2}, sort_keys=True) == b'{"a":2,"b":1}'
+
+
+def test_python_to_json_custom_default():
+    assert (
+        _json.python_to_json({"s": {1}}, default=lambda v: "custom")
+        == b'{"s":"custom"}'
+    )
+    with pytest.raises(TypeError):
+        _json.python_to_json({"s": {1}})
+
+
+def test_bookmark_json_uses_shinys_encoder():
+    np = pytest.importorskip("numpy")
+
+    text = to_json_str({"n": np.int64(3), "rows": JsonFragment("[1]")})
+
+    assert text == '{"n":3,"rows":[1]}'
+    assert from_json_str(text) == {"n": 3, "rows": [1]}

@@ -11,9 +11,8 @@ from ..session import Inputs, Outputs, Session
 from ..session._session import SessionProxy
 
 if TYPE_CHECKING:
-    from .. import _json
     from ..session._session import DownloadHandler, DynamicRouteHandler, RenderedDeps
-    from ..types import MappingOrFragment
+    from ..types import JsonFragment, MappingOrFragment
     from ._run import AppOpts
 
 all = ("ExpressStubSession",)
@@ -124,8 +123,8 @@ class ExpressStubSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | _json.Fragment]
-            | Callable[..., Awaitable[object | _json.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,

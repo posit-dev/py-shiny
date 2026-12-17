@@ -67,7 +67,7 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   through the hook. So polars sends `"2000-01-02T00:00:00"` where pandas sends
   `"2000-01-02 00:00:00"`; `test_serialize_frame` pins both.
 - The rows stay encoded: `FrameJson["data"]` is a `shiny.types.JsonFragment`, which
-  the session embeds in the outgoing message as it is (`encode_value()` in
+  the session embeds in the outgoing message as it is (`python_to_json()` in
   `shiny/_json.py`). Server code that needs the rows as Python
   objects decodes it: `payload["data"].to_python()`.
 - The client renders `CellHtml` with `Shiny.renderContentAsync` and

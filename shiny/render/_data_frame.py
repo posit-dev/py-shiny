@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Union, cast
 
 from htmltools import Tag
 
-from .. import _json, otel, reactive, ui
+from .. import otel, reactive, ui
 from .._docstring import add_example
 from .._utils import wrap_async
 from .._validation import req
 from ..session._utils import require_active_session, session_context
-from ..types import JsonifiableDict, ListOrTuple
+from ..types import JsonFragment, JsonifiableDict, ListOrTuple
 from ._data_frame_utils._datagridtable import DataGrid, DataTable
 from ._data_frame_utils._html import maybe_as_cell_html
 from ._data_frame_utils._patch import (
@@ -679,7 +679,7 @@ class data_frame(
 
     def _set_patches_handler_impl(
         self,
-        handler: Callable[..., Awaitable[object | _json.Fragment]] | None,
+        handler: Callable[..., Awaitable[object | JsonFragment]] | None,
     ) -> str:
         """
         Set the client patches request handler for the data frame.

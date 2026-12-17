@@ -4,7 +4,8 @@ Shiny's JSON support.
 The library Shiny encodes and decodes messages with is `meteorjson`, an actively
 maintained fork of `orjson`, except on Pyodide (e.g. in Shinylive), which has no
 `meteorjson` build but bundles `orjson`. The two have the same API. Use the
-library through this module (`dumps()`, `loads()`, `Fragment`, ...), never directly.
+library through this module, never directly: encode with `python_to_json()` and
+decode with `json_to_python()`.
 
 `JsonFragment`, `Jsonifiable`, and `JsonifiableDict` are defined here and
 re-exported by `shiny.types`. Elsewhere in Shiny, import them from `shiny.types`.
@@ -15,45 +16,37 @@ from __future__ import annotations
 import datetime
 import numbers
 import sys
-from typing import Dict, Literal, Mapping, Sequence, TypeGuard, Union, cast, overload
+from typing import Callable, Dict, Mapping, Sequence, Union, cast
 
 from ._docstring import add_example
 
 # `sys.platform`, rather than `_shinyenv.is_pyodide`, matches the `platform_system`
 # marker that picks the dependency in pyproject.toml, and type checkers resolve it.
 if sys.platform == "emscripten":
-    from orjson import (
-        OPT_NON_STR_KEYS,
-        OPT_SORT_KEYS,
-        Fragment,
-        JSONEncodeError,
-        dumps,
-        loads,
-    )
+    import orjson as json_library
 else:
-    from meteorjson import (
-        OPT_NON_STR_KEYS,
-        OPT_SORT_KEYS,
-        Fragment,
-        JSONEncodeError,
-        dumps,
-        loads,
-    )
+    import meteorjson as json_library
+
+Fragment = json_library.Fragment
+JSONDecodeError = json_library.JSONDecodeError
+JSONEncodeError = json_library.JSONEncodeError
+# Private: encode and decode through `python_to_json()` and `json_to_python()`
+_OPT_NON_STR_KEYS = json_library.OPT_NON_STR_KEYS
+_OPT_SORT_KEYS = json_library.OPT_SORT_KEYS
+_dumps = json_library.dumps
+_loads = json_library.loads
 
 __all__ = (
-    "OPT_NON_STR_KEYS",
-    "OPT_SORT_KEYS",
     "Fragment",
+    "JSONDecodeError",
     "JSONEncodeError",
-    "dumps",
-    "loads",
     "Jsonifiable",
     "JsonifiableDict",
     "JsonFragment",
-    "is_fragment",
-    "as_fragment",
-    "encode_value",
-    "meteorjson_default",
+    "get_fragment",
+    "json_to_python",
+    "python_to_json",
+    "to_json_default",
     "decode_fragments",
 )
 
@@ -116,41 +109,24 @@ class JsonFragment:
         type raises a `TypeError`.
     """
 
-    # Minor speed enhancements by defining __slots__ to avoid per-instance dicts and reduce memory usage
-    __slots__ = ("_value", "_kind")
+    __slots__ = ("_fragment",)
 
-    _value: str | bytes | Fragment
-    """The provided value"""
-
-    _kind: Literal["str", "bytes", "fragment"]
-    """The type of the stored _value"""
+    _fragment: Fragment
 
     def __init__(self, value: str | bytes | JsonFragment | Fragment) -> None:
-        if isinstance(value, bytes):
-            self._value, self._kind = value, "bytes"
-        elif isinstance(value, str):
-            self._value, self._kind = value, "str"
-        elif isinstance(value, JsonFragment):
-            self._value, self._kind = value._value, value._kind
-        elif isinstance(value, Fragment):
-            self._value, self._kind = value, "fragment"
-        elif _is_orjson_fragment(value):
-            # Another library's `Fragment` can't be embedded by the one in use
-            self._value, self._kind = sys.modules["orjson"].dumps(value), "bytes"
-        else:
+        if isinstance(value, (str, bytes)):
+            self._fragment = Fragment(value)
+            return
+        fragment = get_fragment(value)
+        if fragment is None:
             raise TypeError(
                 "JsonFragment() takes JSON text as a `str` or `bytes`, or another "
                 f"fragment, not a `{type(value).__name__}`."
             )
+        self._fragment = fragment
 
     def __repr__(self) -> str:
-        """Return a full string representation of the JsonFragment."""
-        if self._kind == "fragment":
-            text = self.to_bytes()
-        else:
-            text = self._value
-
-        return f"JsonFragment({text!r})"
+        return f"JsonFragment({self.to_bytes()!r})"
 
     def to_str(self) -> str:
         """
@@ -161,33 +137,15 @@ class JsonFragment:
         UnicodeDecodeError
             If the fragment was made from `bytes` that aren't UTF-8.
         """
-        if self._kind == "str":
-            return cast(str, self._value)
         return self.to_bytes().decode("utf-8")
 
     def to_bytes(self) -> bytes:
         """
         The JSON text, as UTF-8 `bytes`.
         """
-        if self._kind == "bytes":
-            return cast(bytes, self._value)
-        if self._kind == "str":
-            return cast(str, self._value).encode("utf-8")
+        return _dumps(self._fragment)
 
-        # meteorjson / orjson return bytes
-        return dumps(self._value)
-
-    def to_fragment(self) -> Fragment:
-        """
-        The `Fragment` of the JSON library Shiny uses (`meteorjson`, or `orjson` on
-        Pyodide), which that library embeds as it is. Shiny's own encoder uses this;
-        app code rarely needs it.
-        """
-        if self._kind == "fragment":
-            return cast(Fragment, self._value)
-        return Fragment(self._value)
-
-    def to_python(self) -> object:
+    def to_python(self) -> Jsonifiable:
         """
         Decode the JSON text into Python objects (`dict`, `list`, `str`, `int`,
         `float`, `bool`, and `None`).
@@ -197,67 +155,71 @@ class JsonFragment:
         ValueError
             If the text isn't valid JSON.
         """
-        if self._kind == "fragment":
-            return loads(dumps(self._value))
-        return loads(cast("str | bytes", self._value))
+        return json_to_python(self.to_bytes())
 
 
-def _is_orjson_fragment(value: object) -> bool:
+def get_fragment(value: object) -> Fragment | None:
+    """
+    The `Fragment` of the JSON library in use, which that library embeds as it is,
+    for JSON that is already encoded (a `JsonFragment`, a library `Fragment`, or an
+    `orjson.Fragment`); `None` for any other value. Every `dumps(default=)` hook
+    should try this first.
+    """
+    if isinstance(value, JsonFragment):
+        return value._fragment
+    if isinstance(value, Fragment):
+        return value
+    return _from_orjson_fragment(value)
+
+
+# Accepting an `orjson.Fragment` keeps code written for Shiny's earlier `orjson`
+# support working (e.g. an unmigrated py-shinywidgets). Remove it after 2027-07-01.
+def _from_orjson_fragment(value: object) -> Fragment | None:
     # Look orjson up rather than import it: it's optional, and a value can only be an
     # `orjson.Fragment` if code that imported orjson constructed it
     orjson = sys.modules.get("orjson")
-    return orjson is not None and isinstance(value, orjson.Fragment)
+    if orjson is None or not isinstance(value, orjson.Fragment):
+        return None
+    # Another library's `Fragment` can't be embedded by the one in use
+    return Fragment(orjson.dumps(value))
 
 
-def is_fragment(value: object) -> TypeGuard[JsonFragment | Fragment]:
+def python_to_json(
+    value: object,
+    *,
+    default: Callable[[object], object] | None = None,
+    sort_keys: bool = False,
+) -> bytes:
     """
-    Whether `value` is JSON that is already encoded: a `JsonFragment`, a `Fragment` of
-    the JSON library in use, or an `orjson.Fragment` (from code that still constructs
-    one, e.g. an unmigrated dependency). `JsonFragment(value)` converts any of them.
-    """
-    # The narrowed type leaves out `orjson.Fragment`, which type checkers can't see
-    # (Shiny doesn't install `orjson`); `JsonFragment()` accepts it all the same.
-    return isinstance(value, (JsonFragment, Fragment)) or _is_orjson_fragment(value)
+    JSON-encode a value, raising `JSONEncodeError` (a `TypeError`) if it can't be
+    encoded.
 
+    `default` handles values the JSON library rejects; it's `to_json_default()`
+    unless given (a custom one should call `get_fragment()` first). `sort_keys`
+    sorts dict keys by code point.
 
-@overload
-def as_fragment(value: JsonFragment | Fragment) -> Fragment: ...
-@overload
-def as_fragment(value: object) -> Fragment | None: ...
-def as_fragment(value: object) -> Fragment | None:
-    """
-    The `Fragment` of the JSON library in use for a `value` that `is_fragment()`,
-    which that library embeds as it is; `None` for any other value. Every
-    `dumps(default=)` hook should try this first.
-    """
-    if type(value) is JsonFragment:
-        return value.to_fragment()
-    if is_fragment(value):
-        return JsonFragment(value).to_fragment()
-    return None
-
-
-def encode_value(value: object) -> bytes:
-    """
-    JSON-encode a value with `meteorjson`, raising `meteorjson.JSONEncodeError` (a
-    `TypeError`) if it can't be encoded.
-
-    `meteorjson` is several times faster than `json` and embeds `meteorjson.Fragment` values
-    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
+    The JSON library is several times faster than `json` and embeds a `JsonFragment`
+    (JSON that is already encoded) as it is. Dict keys that are not exactly `str`
     (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them. `meteorjson` rejects integers beyond 64 bits (the
-    browser would round them anyway) and strings with lone surrogates.
+    are written as `json` writes them. The library rejects integers beyond 64 bits
+    (the browser would round them anyway) and strings with lone surrogates.
     """
-    return dumps(
-        value,
-        default=meteorjson_default,
-        option=OPT_NON_STR_KEYS,
-    )
+    option = _OPT_NON_STR_KEYS | (_OPT_SORT_KEYS if sort_keys else 0)
+    return _dumps(value, default=default or to_json_default, option=option)
 
 
-def meteorjson_default(value: object) -> object:
+def json_to_python(value: bytes | bytearray | memoryview[int] | str) -> Jsonifiable:
     """
-    `meteorjson.dumps(default=)` hook for values `meteorjson` rejects.
+    Decode a JSON-encoded value into a Python object.
+
+    Raises `JSONDecodeError` if the value can't be decoded.
+    """
+    return _loads(value)
+
+
+def to_json_default(value: object) -> object:
+    """
+    `dumps(default=)` hook for values the JSON library rejects.
 
     A `shiny.types.JsonFragment` is converted to a `Fragment` of the JSON library in
     use, so it's embedded as it is. So is an `orjson.Fragment`, so code that still
@@ -273,11 +235,7 @@ def meteorjson_default(value: object) -> object:
     Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
     isn't a number type, becomes `bool`.
     """
-    # The common case first, without the call to `as_fragment()`: this hook runs
-    # once for every value the JSON library can't encode itself
-    if type(value) is JsonFragment:
-        return value.to_fragment()
-    fragment = as_fragment(value)
+    fragment = get_fragment(value)
     if fragment is not None:
         return fragment
     # Look numpy up rather than import it: it's optional, and a value can only be a
@@ -288,7 +246,7 @@ def meteorjson_default(value: object) -> object:
     if isinstance(value, numbers.Integral):
         return int(value)
     if isinstance(value, numbers.Real):
-        # `meteorjson` sends `NaN` and infinities as `null`
+        # The JSON library sends `NaN` and infinities as `null`
         return float(value)
     if isinstance(value, tuple):
         return list(cast("tuple[object, ...]", value))
@@ -298,20 +256,21 @@ def meteorjson_default(value: object) -> object:
             return None
         return value.isoformat()
     if isinstance(value, Mapping):
-        # e.g. a `MappingProxyType`; `meteorjson` only takes `dict`s
+        # e.g. a `MappingProxyType`; the JSON library only takes `dict`s
         return dict(cast("Mapping[object, object]", value))
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def decode_fragments(value: object) -> object:
     """
-    Replace each `shiny.types.JsonFragment`, `meteorjson.Fragment`, or
+    Replace each `shiny.types.JsonFragment`, library `Fragment`, or
     `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with the Python
     objects it encodes, for code that needs to read them (e.g. a data frame's rows
     given to a `snapshot_preprocess()` function).
     """
-    if is_fragment(value):
-        return JsonFragment(value).to_python()
+    fragment = get_fragment(value)
+    if fragment is not None:
+        return json_to_python(_dumps(fragment))
     if isinstance(value, dict):
         items = cast("dict[object, object]", value)
         return {key: decode_fragments(v) for key, v in items.items()}

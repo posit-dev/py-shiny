@@ -44,11 +44,18 @@ from starlette.responses import (
 )
 from starlette.types import ASGIApp
 
-from .. import _json, _utils, reactive, render
+from .. import _utils, reactive, render
 from .._connection import Connection, ConnectionClosed
 from .._deprecated import warn_deprecated
 from .._docstring import add_example
 from .._fileupload import FileInfo, FileUploadManager
+from .._json import (
+    JSONEncodeError,
+    decode_fragments,
+    get_fragment,
+    json_to_python,
+    python_to_json,
+)
 from .._namespaces import Id, Root
 from .._typing_extensions import NotRequired, TypedDict
 from .._utils import wrap_async
@@ -78,6 +85,7 @@ from ..reactive._core import _enclosing_run, _reactive_environment
 from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
+    JsonFragment,
     Jsonifiable,
     MappingOrFragment,
     SafeException,
@@ -181,12 +189,12 @@ class QueuedInputMessage(TypedDict):
     """An update to an input, encoded when it was queued."""
 
     id: str
-    message: _json.Fragment
+    message: JsonFragment
 
 
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
-        self.values: dict[str, _json.Fragment | None] = {}
+        self.values: dict[str, JsonFragment | None] = {}
         self.errors: dict[str, OutputErrorMessage] = {}
         self.input_messages: list[QueuedInputMessage] = []
 
@@ -229,7 +237,7 @@ class OutBoundMessageQueues:
         """
         Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
         """
-        self.values[id] = _json.Fragment(
+        self.values[id] = JsonFragment(
             encode_or_raise(value, what=f"the value of output '{id}'")
         )
         # remove from self.errors
@@ -274,7 +282,7 @@ class OutBoundMessageQueues:
         """
         Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
         """
-        encoded = _json.Fragment(
+        encoded = JsonFragment(
             encode_or_raise(message, what=f"the update to input '{id}'")
         )
         self.input_messages.append({"id": id, "message": encoded})
@@ -859,8 +867,8 @@ class Session(ABC):
         self,
         name: str,
         handler: (
-            Callable[..., object | _json.Fragment]
-            | Callable[..., Awaitable[object | _json.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -1039,7 +1047,7 @@ def credentials_header(conn: HTTPConnection) -> str | None:
 
 def credentials_user(header: str) -> str | None:
     try:
-        creds = json.loads(header)
+        creds = json_to_python(header)
     except ValueError:
         return None
     if not isinstance(creds, dict):
@@ -1145,7 +1153,7 @@ class AppSession(Session):
         self._output_flush_again: bool = False
         self._message_handlers: dict[
             str,
-            tuple[Callable[..., Awaitable[object | _json.Fragment]], Session],
+            tuple[Callable[..., Awaitable[object | JsonFragment]], Session],
         ] = {}
         """
         Dictionary of message handlers for the session.
@@ -1175,7 +1183,7 @@ class AppSession(Session):
         credentials_json = credentials_header(self.http_conn)
         if credentials_json:
             try:
-                creds = json.loads(credentials_json)
+                creds = cast(dict[str, Any], json_to_python(credentials_json))
                 self._user = creds["user"]
                 self._groups = creds["groups"]
             except Exception as e:
@@ -1505,7 +1513,7 @@ class AppSession(Session):
                 value = await async_func(*message["args"])
             # Encode here, so a value that can't be sent becomes an error response
             # instead of closing the session and leaving the request unanswered
-            response = _json.Fragment(
+            response = JsonFragment(
                 encode_or_raise(value, what=f"the response to '{message['method']}'")
             )
         except Exception as e:
@@ -1779,7 +1787,7 @@ class AppSession(Session):
             return PlainTextResponse(f"Invalid format requested: {fmt}", 400)
 
         # `sortC`: R uses this to choose radix (C-locale) vs locale-aware key
-        # sorting. meteorjson always sorts keys by code point (equivalent to R's
+        # sorting. The JSON library always sorts keys by code point (equivalent to R's
         # radix) and has no locale-aware collation, so this is a no-op here -- but
         # it is validated the same way R does ("1" or not supplied).
         sort_c = request.query_params.get("sortC")
@@ -1801,7 +1809,7 @@ class AppSession(Session):
             want_output=want["output"],
             want_export=want["export"],
         )
-        body = _json.dumps(payload, option=_json.OPT_SORT_KEYS)
+        body = python_to_json(payload, sort_keys=True)
         return Response(content=body, media_type="application/json")
 
     async def _build_test_snapshot(
@@ -1835,7 +1843,7 @@ class AppSession(Session):
                         )
                         if preprocess is not None:
                             try:
-                                val = await preprocess(_json.decode_fragments(val))
+                                val = await preprocess(decode_fragments(val))
                             except Exception as e:
                                 val = {"__shiny_snapshot_preprocess_error__": str(e)}
                         outputs[str(key)] = _snapshot_safe_value(val)
@@ -1882,7 +1890,7 @@ class AppSession(Session):
         type: str,
         message: MappingOrFragment,
     ) -> None:
-        encoded = _json.Fragment(
+        encoded = JsonFragment(
             encode_or_raise(message, what=f"custom message '{type}'")
         )
         await self._send_message({"custom": {type: encoded}})
@@ -2255,8 +2263,8 @@ class AppSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | _json.Fragment]
-            | Callable[..., Awaitable[object | _json.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -2494,8 +2502,8 @@ class SessionProxy(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | _json.Fragment]
-            | Callable[..., Awaitable[object | _json.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -2579,9 +2587,9 @@ def encode_message(message: dict[str, object]) -> str:
 
 def encode_or_raise(value: object, *, what: str) -> bytes:
     """
-    `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
+    `python_to_json()` for a value handed to Shiny by app code, raising a `TypeError`
     that names `what` couldn't be sent (e.g. "the value of output 'plot'"). The
-    `meteorjson` error is kept as its cause, so the traceback also shows the `default=`
+    JSON library's error is kept as its cause, so the traceback also shows the `default=`
     hook's own error (e.g. from a value's `isoformat()`).
 
     Encoding where the value is handed over, rather than when the message is sent,
@@ -2590,9 +2598,9 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
     the caller.
     """
     try:
-        return _json.encode_value(value)
-    except _json.JSONEncodeError as e:
-        # `meteorjson` keeps the `default=` hook's clearer message as the cause
+        return python_to_json(value)
+    except JSONEncodeError as e:
+        # The JSON library keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
         raise TypeError(f"Can't send {what} to the browser: {reason}") from e
 
@@ -2620,13 +2628,13 @@ def _snapshot_safe_value(value: Any) -> Any:
     """
     Coerce a value into something JSON-serializable for a test snapshot.
 
-    Best-effort: values that meteorjson cannot encode are stringified with `str()`,
+    Best-effort: values the JSON library can't encode are stringified with `str()`,
     except JSON that is already encoded (e.g. a data frame's rows), which is decoded.
     If serialization still fails (e.g. `str()` raises), a visible, non-fatal marker
     is returned so a single bad value never fails the whole snapshot.
     """
     try:
-        return _json.loads(_json.dumps(value, default=_snapshot_default))
+        return json_to_python(python_to_json(value, default=_snapshot_default))
     except Exception as e:
         return {"__shiny_serialization_error__": str(e)}
 
@@ -2636,7 +2644,7 @@ def _snapshot_default(value: object) -> object:
     `dumps(default=)` hook for a test snapshot: embeds a `shiny.types.JsonFragment`
     or an `orjson.Fragment` as it is, and turns any other value into its `str()`.
     """
-    fragment = _json.as_fragment(value)
+    fragment = get_fragment(value)
     if fragment is not None:
         return fragment
     return str(value)

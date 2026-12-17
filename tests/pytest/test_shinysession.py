@@ -575,7 +575,7 @@ async def test_send_custom_message_fragment_must_be_utf8():
     sess = App(ui.TagList(), None)._create_session(conn)
 
     with pytest.raises(UnicodeDecodeError):
-        await sess.send_custom_message("x", meteorjson.Fragment(b'"caf\xe9"'))
+        await sess.send_custom_message("x", JsonFragment(b'"caf\xe9"'))
 
     assert conn.sent == []
 
@@ -584,7 +584,10 @@ async def test_send_custom_message_fragment_must_be_utf8():
 async def test_send_custom_message_embeds_fragment_as_object():
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
-    await sess.send_custom_message("x", meteorjson.Fragment(b'{"a":[1,2]}'))
+    # A library `Fragment` is left out of the type but still works
+    native = meteorjson.Fragment(b'{"a":[1,2]}')
+    # pyrefly: ignore[bad-argument-type]
+    await sess.send_custom_message("x", native)  # pyright: ignore[reportArgumentType]
 
     (text,) = conn.sent
     assert strict_json_loads(text) == {"custom": {"x": {"a": [1, 2]}}}
@@ -688,14 +691,16 @@ async def test_send_message_read_only_mapping_in_an_input_update():
 
 @pytest.mark.asyncio
 async def test_send_input_message_accepts_any_mapping_or_fragment():
-    # Pyright checks that a `TypedDict`, a `meteorjson.Fragment`, and a `JsonFragment` are
-    # accepted
+    # Type checkers accept a `TypedDict` and a `JsonFragment`. A library `Fragment` is
+    # left out of the type, so it stays out of the public API, but still works
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
     typed: CountMessage = {"id": "a", "n": 1}
 
     sess.send_input_message("a", typed)
-    sess.send_input_message("b", meteorjson.Fragment(b'{"value":2}'))
+    native = meteorjson.Fragment(b'{"value":2}')
+    # pyrefly: ignore[bad-argument-type]
+    sess.send_input_message("b", native)  # pyright: ignore[reportArgumentType]
     sess.send_input_message("c", JsonFragment('{"value":3}'))
     await sess._send_queued_outputs()
 
