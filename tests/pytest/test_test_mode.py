@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import decimal
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable, cast
@@ -1159,9 +1160,21 @@ async def test_file_restore_handler_registers_snapshot_preprocess(
         (pd.Timestamp("2026-01-02"), "2026-01-02T00:00:00"),
         (pd.NaT, None),
         (MappingProxyType({"a": 1}), {"a": 1}),
+        (decimal.Decimal("1.5"), 1.5),
+        (np.array([[1, 2], [3, 4]]), [[1, 2], [3, 4]]),
         ({1, 2}, "{1, 2}"),
     ],
-    ids=["int64", "float64", "bool_", "Timestamp", "NaT", "mappingproxy", "set"],
+    ids=[
+        "int64",
+        "float64",
+        "bool_",
+        "Timestamp",
+        "NaT",
+        "mappingproxy",
+        "Decimal",
+        "ndarray",
+        "set",
+    ],
 )
 def test_snapshot_safe_value_matches_what_the_browser_gets(
     value: object, expected: object

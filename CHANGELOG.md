@@ -5,6 +5,16 @@ All notable changes to Shiny for Python will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [UNRELEASED]
+
+### New features
+
+* Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does (#2694).
+
+### Changes
+
+* `render.DataGrid` and `render.DataTable` now send `decimal.Decimal` cells as numbers instead of text, so a cell holding `Decimal("1.50")` shows `1.5` (#2694).
+
 ## [1.11.0] - 2026-12-18
 
 ### New features

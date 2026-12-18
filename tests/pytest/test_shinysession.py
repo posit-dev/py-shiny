@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime
-import decimal
 import enum
 import io
 import json
@@ -418,11 +417,11 @@ async def test_send_custom_message_that_cant_be_encoded_raises_naming_its_type()
     sess = App(ui.TagList(), None)._create_session(conn)
 
     with pytest.raises(TypeError) as excinfo:
-        await sess.send_custom_message("my-type", {"x": np.array([1, 2])})
+        await sess.send_custom_message("my-type", {"x": {1, 2}})
 
     assert str(excinfo.value) == (
         "Can't send custom message 'my-type' to the browser: "
-        "Object of type ndarray is not JSON serializable"
+        "Object of type set is not JSON serializable"
     )
     # meteorjson's error stays in the traceback
     assert isinstance(excinfo.value.__cause__, meteorjson.JSONEncodeError)
@@ -431,25 +430,24 @@ async def test_send_custom_message_that_cant_be_encoded_raises_naming_its_type()
 
 @pytest.mark.asyncio
 async def test_sync_message_that_cant_be_encoded_raises_at_the_caller():
-    # `ui.Progress` sends with `_send_message_sync()`; a `Decimal` value stays a
-    # `Decimal`, which can't be sent
+    # `ui.Progress` sends with `_send_message_sync()`; a `bytes` detail can't be sent
     conn = RecordingConnection()
     sess = App(ui.TagList(), None)._create_session(conn)
 
     with session_context(sess):
         progress = ui.Progress()
         with pytest.raises(TypeError) as excinfo:
-            progress.set(message="Loading", value=decimal.Decimal("0.5"))  # type: ignore[arg-type]
+            progress.set(message="Loading", detail=b"Step 1")  # type: ignore[arg-type]
     await asyncio.sleep(0)
 
     assert str(excinfo.value) == (
         "Can't send the 'progress' message to the browser: "
-        "Object of type Decimal is not JSON serializable"
+        "Object of type bytes is not JSON serializable"
     )
     assert [json.loads(text)["progress"]["type"] for text in conn.sent] == ["open"]
 
     with session_context(sess), pytest.raises(TypeError, match="'notification'"):
-        ui.notification_show("Saved", duration=decimal.Decimal("5"))  # type: ignore[arg-type]
+        ui.notification_show("Saved", duration=datetime.timedelta(seconds=5))  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
