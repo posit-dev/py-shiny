@@ -32,6 +32,9 @@ from . import module
 # OpenTelemetry support
 from . import otel
 
+# Static validation
+from . import validate
+
 if _is_pyodide:
     # In pyodide, avoid importing _main because it imports packages that aren't
     # available.
@@ -54,6 +57,7 @@ __all__ = (
     "session",
     "ui",
     "otel",
+    "validate",
     # _app.py
     "App",
     # _main.py
