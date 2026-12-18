@@ -46,8 +46,18 @@ async def wait_until(cond: Callable[[], bool], timeout: float = TIMEOUT) -> bool
     try:
         await asyncio.wait_for(poll(), timeout)
     except asyncio.TimeoutError:
-        return False
+        # After a stall, both the poll and its deadline can be overdue. The timeout
+        # can cancel the sleeping poll even if the session recorded the response.
+        return cond()
     return True
+
+
+@pytest.mark.asyncio
+async def test_wait_until_rechecks_condition_on_timeout():
+    event = asyncio.Event()
+    assert not await wait_until(event.is_set, timeout=0)
+    event.set()
+    assert await wait_until(event.is_set, timeout=0)
 
 
 async def settle(passes: int = 10) -> None:
