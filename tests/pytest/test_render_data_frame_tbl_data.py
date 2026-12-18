@@ -442,7 +442,8 @@ def test_serialize_frame_numeric_column_names():
         pa.table({"d": pa.array([Decimal("1.50"), Decimal("2.25")])}),
     ],
 )
-def test_serialize_frame_non_json_values_are_str(into_data: IntoDataFrame):
+def test_serialize_frame_decimals_are_text(into_data: IntoDataFrame):
+    # Unlike a `Decimal` sent elsewhere, a cell keeps its exact digits
     with session_context(test_session):
         res = serialize_frame(into_data)
 
@@ -811,6 +812,6 @@ def test_serialize_frame_object_column_numpy_scalars_are_numbers():
 
 
 def test_serialize_frame_sends_unencodable_cells_as_text():
-    rows = serialize_frame(pd.DataFrame({"d": [Decimal("1.5")] * 2}))
+    rows = serialize_frame(pd.DataFrame({"s": [{1}, {2}]}))
 
-    assert rows["data"].to_python() == [["1.5"], ["1.5"]]
+    assert rows["data"].to_python() == [["{1}"], ["{2}"]]

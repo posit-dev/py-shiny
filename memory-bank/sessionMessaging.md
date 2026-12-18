@@ -354,8 +354,14 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   shinywidgets copies), so a `numpy.float64` `NaN` also becomes `null`; named
   tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
   `Timestamp`, which `meteorjson` rejects) become ISO strings, and pandas'
-  `NaT` and `NA` become `null`. Iterables are deliberately not turned into lists, which
-  would send a pandas `DataFrame` as its column names. `meteorjson.OPT_NON_STR_KEYS`
+  `NaT` and `NA` become `null`; a `decimal.Decimal` (not a `numbers.Real`)
+  becomes a `float`, and a NaN one `null` (data frame cells keep a `Decimal` as
+  text, for its exact digits); a numpy array becomes
+  `ndarray.tolist()`. Other iterables are deliberately not turned into lists, which
+  would send a pandas `DataFrame` as its column names. Naive date-times are sent
+  as they are, with no offset (Shiny doesn't assume UTC), and values `meteorjson`
+  rejects outright (integers beyond 64 bits, lone surrogates) raise rather than
+  falling back to built-in `json` (posit-dev/py-shiny#2694). `meteorjson.OPT_NON_STR_KEYS`
   is always on, so keys that are not exactly `str` (output ids are
   `ResolvedId`; pandas' `value_counts().to_dict()` has `int` keys) are written
   as `json` writes them, in the same single call. It costs about 1.7x on

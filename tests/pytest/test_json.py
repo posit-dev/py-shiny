@@ -1,4 +1,5 @@
 import datetime
+import decimal
 import importlib.util
 import inspect
 import json
@@ -12,7 +13,7 @@ import orjson
 import pytest
 
 from shiny import _json, types
-from shiny._json import decode_fragments, python_to_json
+from shiny._json import decode_fragments, json_to_python, python_to_json
 from shiny.bookmark._utils import from_json_str, to_json_str
 from shiny.express._stub_session import ExpressStubSession
 from shiny.session._session import AppSession, Session, SessionProxy
@@ -335,3 +336,47 @@ def test_bookmark_json_uses_shinys_encoder():
 
     assert text == '{"n":3,"rows":[1]}'
     assert from_json_str(text) == {"n": 3, "rows": [1]}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (decimal.Decimal("1.5"), b"1.5"),
+        (decimal.Decimal("-2"), b"-2.0"),
+        (decimal.Decimal("NaN"), b"null"),
+        (decimal.Decimal("sNaN"), b"null"),
+        (decimal.Decimal("Infinity"), b"null"),
+    ],
+    ids=["fraction", "whole", "nan", "signaling-nan", "infinity"],
+)
+def test_python_to_json_sends_a_decimal_as_a_number(value: object, expected: bytes):
+    # Database drivers return decimals, which aren't a `numbers.Real`
+    assert python_to_json(value) == expected
+
+
+def test_python_to_json_sends_a_numpy_array_as_a_list():
+    np = pytest.importorskip("numpy")
+
+    value = {
+        "ints": np.array([1, 2]),
+        "floats": np.array([[1.5, np.nan], [3.0, 4.0]]),
+        "bools": np.array([True, False]),
+        "objects": np.array([decimal.Decimal("1.5"), np.int64(2), "a"], dtype=object),
+        "empty": np.array([]),
+    }
+
+    assert json_to_python(python_to_json(value)) == {
+        "ints": [1, 2],
+        "floats": [[1.5, None], [3.0, 4.0]],
+        "bools": [True, False],
+        "objects": [1.5, 2, "a"],
+        "empty": [],
+    }
+
+
+def test_python_to_json_still_rejects_other_iterables():
+    # Not every iterable has a clear JSON form (a data frame would become its
+    # column names), so only lists, tuples, and numpy arrays become arrays
+    for value in ({1, 2}, frozenset([1]), (i for i in range(2)), b"ab", range(2)):
+        with pytest.raises(TypeError, match="is not JSON serializable"):
+            python_to_json(value)

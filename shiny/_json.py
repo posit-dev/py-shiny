@@ -14,9 +14,10 @@ re-exported by `shiny.types`. Elsewhere in Shiny, import them from `shiny.types`
 from __future__ import annotations
 
 import datetime
+import decimal
 import numbers
 import sys
-from typing import Callable, Dict, Mapping, Sequence, Union, cast
+from typing import Any, Callable, Dict, Mapping, Sequence, Union, cast
 
 from ._docstring import add_example
 
@@ -258,12 +259,14 @@ def to_json_default(value: object) -> object:
     py-shinywidgets) keeps working.
 
     Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
-    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
-    doesn't turn iterables into lists, which would send a data frame as just its
-    column names. Named tuples become lists, as `json` sends them. Subclasses of
-    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
-    strings like the classes themselves, as in Jupyter; pandas' `NaT` and `NA` become
-    `null`.
+    as in Jupyter's `json_default` (and so in shinywidgets). So does a
+    `decimal.Decimal`, which database drivers return, as a `float`; a NaN becomes
+    `null`. A numpy array becomes a (nested) list, as `ndarray.tolist()` gives it.
+    Unlike Jupyter's, it doesn't turn other iterables into lists, which would send a
+    data frame as just its column names. Named tuples become lists, as `json` sends
+    them. Subclasses of `datetime`, `date`, and `time`, such as pandas' `Timestamp`,
+    become ISO 8601 strings like the classes themselves, as in Jupyter; pandas' `NaT`
+    and `NA` become `null`.
     Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
     isn't a number type, becomes `bool`.
     """
@@ -271,10 +274,14 @@ def to_json_default(value: object) -> object:
     if fragment is not None:
         return fragment
     # Look numpy up rather than import it: it's optional, and a value can only be a
-    # `numpy.bool_` if numpy is already imported
+    # `numpy.bool_` or array if numpy is already imported
     numpy = sys.modules.get("numpy")
-    if numpy is not None and isinstance(value, numpy.bool_):
-        return bool(value)
+    if numpy is not None:
+        if isinstance(value, numpy.bool_):
+            return bool(value)
+        if isinstance(value, numpy.ndarray):
+            # Nested lists; items the JSON library rejects come back here
+            return cast(Any, value).tolist()
     # Same for pandas, whose `NA` marks a missing value in nullable columns
     pandas = sys.modules.get("pandas")
     if pandas is not None and value is pandas.NA:
@@ -284,6 +291,10 @@ def to_json_default(value: object) -> object:
     if isinstance(value, numbers.Real):
         # The JSON library sends `NaN` and infinities as `null`
         return float(value)
+    if isinstance(value, decimal.Decimal):
+        # Not a `numbers.Real`. `float()` raises for a signaling NaN, so send every
+        # NaN as `null`, as the JSON library sends a `float` NaN.
+        return None if value.is_nan() else float(value)
     if isinstance(value, tuple):
         return list(cast("tuple[object, ...]", value))
     if isinstance(value, (datetime.date, datetime.time)):
