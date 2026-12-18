@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Breaking changes
-
-* `render.DataGrid.to_payload()` and `render.DataTable.to_payload()` now return `"data"` as a `shiny.types.JsonFragment` instead of an `orjson.Fragment`. `orjson.loads(orjson.dumps(payload["data"]))` now raises a `TypeError`; read the rows with `payload["data"].to_python()` instead (#2678).
-
 ### New features
 
 * New `shiny.types.JsonFragment` wraps JSON you've already encoded, with any library, so Shiny sends it to the browser as it is, without decoding and encoding it again. Pass it to `session.send_custom_message()` or `session.send_input_message()`, or return it from a `session.set_message_handler()` handler, as the whole value or nested inside one (#2678):
@@ -19,13 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from shiny.types import JsonFragment
 
   await session.send_custom_message("my-handler", JsonFragment(df.to_json(orient="records")))
-  ```
-
-  A `JsonFragment` has `to_str()` and `to_bytes()` to get its JSON text, and `to_python()` to decode it into Python objects. `JsonFragment.from_python()` encodes a value once, the way Shiny encodes messages, with any `JsonFragment` inside it embedded as it is.
-
-### Improvements
-
-* Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). An `orjson.Fragment` passed to Shiny still works, but Shiny no longer installs `orjson`, so if your app imports it, add `orjson` to your app's requirements. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
 
 ### Bug fixes
 
