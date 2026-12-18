@@ -263,6 +263,14 @@ Clone to a sibling directory, or override with `-o addopts="" --rootdir=.`.
 
 ## Parallelism
 
+Some shinylive (Phase 6) work does not have to wait for the earlier phases:
+
+- **A new R shiny image** depends only on rstudio/shiny tagging a release. Start it then,
+  alongside the Python phases (shinylive's skill, "Any time: a new R shiny image").
+- **The py-shinylive and r-shinylive PRs** (Phases 7 and 8), needed only for a new assets
+  series, can be opened once the shinylive version is picked. Re-run their CI after the
+  shinylive tarball uploads.
+
 Once the PyPI packages are published (phases 2-7), several later phases can run concurrently
 since they are independent:
 
