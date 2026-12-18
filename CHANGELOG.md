@@ -31,7 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * The test-mode snapshot now holds values the way Shiny sends them to the browser. Before, numpy numbers, pandas `Timestamp` and `NaT` values, and read-only mappings appeared as their `str()` text, so a value like `df["x"].sum()` was exported as `"3"` instead of `3`. Values Shiny can't send, such as a `set`, still appear as their `str()` text (#2678).
 
-* `@render.data_frame` now shows a pandas date-time cell the same as polars does, as ISO 8601 text such as `2026-01-02T09:30:00` instead of `2026-01-02 09:30:00`, and a missing pandas date-time (`NaT`) as an empty cell instead of the text `NaT` (#2691).
+* `@render.data_frame` now shows a pandas date-time cell the same as polars does, as ISO 8601 text such as `2026-01-02T09:30:00` instead of `2026-01-02 09:30:00`, and a missing pandas value (`NaT` or `NA`) as an empty cell instead of the text `NaT` or `<NA>` (#2691).
+
+* `@render.data_frame` now sends numpy numbers and booleans in a pandas `object` column as numbers and booleans, as Shiny sends them in any message, instead of as text (e.g. `5` instead of `"5"`), so they sort and filter as numbers (#2691).
+
+* Shiny now sends pandas' `NA` to the browser as `null`, as it does `NaT`, instead of raising an error that the value can't be sent (#2691).
 
 ## [1.10.1] - 2026-12-11
 

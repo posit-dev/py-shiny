@@ -63,11 +63,12 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   (`{"isShinyHtml": true, "obj": ...}`) with deps stripped and collected into
   deduped `htmlDeps`; any other value goes through `to_json_default()`, as in
   any message Shiny sends, and becomes `str(val)` only if that raises (e.g.
-  `Decimal`, `timedelta`, pandas `Timedelta`/`NA`; those types are remembered so
+  `Decimal`, `timedelta`, pandas `Timedelta`; those types are remembered so
   the error isn't raised for every cell). So a pandas `Timestamp` is ISO text
-  with a `T`, the same as polars' `datetime`, and `NaT` is `null` (an empty
-  cell), the same as a missing polars value;
-  `test_serialize_frame_dates_match_across_pandas_and_polars` pins this.
+  with a `T`, the same as polars' `datetime`, and `NaT` and `NA` are `null` (an
+  empty cell), the same as a missing polars value;
+  `test_serialize_frame_dates_match_across_pandas_and_polars` and
+  `test_serialize_frame_missing_values_match_across_pandas_and_polars` pin this.
 - The rows stay encoded: `FrameJson["data"]` is a `shiny.types.JsonFragment`, which
   the session embeds in the outgoing message as it is (`python_to_json()` in
   `shiny/_json.py`). Server code that needs the rows as Python
