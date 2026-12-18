@@ -42,7 +42,9 @@ shapes are fixed by R Shiny. py-shiny's own TypeScript in `js/` (e.g.
 ## The message loop (`AppSession._run_impl`)
 
 1. Server sends `{"config": {"workerId": "", "sessionId": id, "user": None}}`.
-2. Loop: `await self._conn.receive()`, then `json.loads(..., object_hook=_utils.lists_to_tuples)`.
+2. Loop: `await self._conn.receive()`, then `_utils.lists_to_tuples(json_to_python(...))`. The JSON library rejects
+   strings with lone surrogates (e.g. half an emoji cut by custom JS), so such a
+   message closes the session with "Invalid JSON message".
    Bad JSON or a missing `"method"` ends the session (warn/print and `return`).
 3. Each message is handled by `method`. The loop never awaits a round or an
    effect, so a busy session keeps receiving:
@@ -145,7 +147,7 @@ session ids get a 404.
 ## Server -> client messages
 
 All of them go through `AppSession._send_message` (async) or
-`_send_message_sync`. Both encode with `encode_message()`, which uses `orjson`
+`_send_message_sync`. Both encode with `encode_message()`, which uses `meteorjson`
 and raises a `TypeError` naming the message's keys for values it can't encode
 (see Pitfalls), then hand the text to `_send_text()` (logs `SEND:` when
 `debug=True`, escaping characters the console can't show). The sync version
@@ -327,44 +329,80 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
 - **Hidden-by-default outputs.** An output only renders after the client
   reports `.clientdata_output_<id>_hidden = False`. Server-only tests with
   `MockConnection` have to send that input, or pass `suspend_when_hidden=False`.
-- **One JSON encoder, no fallback.** `encode_value()` uses `orjson`: `NaN` and
-  `Infinity` become `null`, `datetime`/dataclass/`Enum`/`UUID` values are
-  encoded, and an `orjson.Fragment` (already-encoded JSON, e.g. a data frame's
-  rows) is embedded as it is. Values `orjson` rejects go through the
-  `orjson_default()` hook: number types (`numpy.int64`, `numpy.float64`) become
-  `int`/`float`, like Jupyter's `json_default` (which shinywidgets copies), so a
-  `numpy.float64` `NaN` also becomes `null`; named tuples become lists;
-  `datetime`/`date`/`time` subclasses (pandas' `Timestamp`, which `orjson`
-  rejects) become ISO strings, and pandas' `NaT` becomes `null`.
-  Iterables are deliberately not turned into lists, which would send a pandas
-  `DataFrame` as its column names. `orjson.OPT_NON_STR_KEYS` is always on, so
-  keys that are not exactly `str` (output ids are `ResolvedId`; pandas'
-  `value_counts().to_dict()` has `int` keys) are written as `json` writes them,
-  in the same single call. It costs about 1.7x on messages with many dict keys,
-  still well ahead of `json`; only float keys differ in text (`1e-7` vs `1e-07`,
-  a `NaN` key becomes `"null"`). There is deliberately no stdlib `json`
-  fallback: what `orjson` still rejects is either unencodable (a `set`, a
-  `DataFrame`) or not worth sending (ints beyond 64 bits, which the browser
-  rounds anyway; strings with lone surrogates, which aren't valid Unicode).
-  Values from app code are encoded where they're handed over, by
-  `encode_or_raise()`, so a failure is raised in the context that produced the
-  value, with a `TypeError` naming it: `OutBoundMessageQueues.set_value()` runs
-  inside `output_obs`'s `try` and its OpenTelemetry span, so a bad output value
-  becomes that output's error (other outputs and the session are unaffected)
-  and the span records it, and
+- **One JSON encoder, no fallback.** `python_to_json()` (in `shiny/_json.py`,
+  with its `to_json_default()` hook and `decode_fragments()`; only the
+  helpers that word errors for a session, `encode_or_raise()` and
+  `encode_message()`, stay in `shiny/session/_session.py`) uses `meteorjson` (Trail of
+  Bits' API-compatible, actively maintained fork of `orjson` 3.13.0; see #2678).
+  On Pyodide (Shinylive), which has no `meteorjson` build, it's Pyodide's
+  bundled `orjson` instead: always use the library through
+  `shiny/_json.py`, which picks it. Encode with `python_to_json()` (its
+  `default=` and `sort_keys=` cover the snapshot and data grid needs) and decode
+  with `json_to_python()`; the library's `dumps`/`loads` are private there
+  (`_dumps`, `_loads`) so nothing else calls them. `_json.py` also defines `JsonFragment`, `Jsonifiable`,
+  and `JsonifiableDict`, which the rest of Shiny imports from `shiny.types`. `NaN` and `Infinity` become `null`,
+  `datetime`/dataclass/`Enum`/`UUID` values are encoded, and a
+  `meteorjson.Fragment` (already-encoded JSON) is embedded as it is. Values
+  `meteorjson` rejects go through the `to_json_default()` hook: a
+  `shiny.types.JsonFragment` (the public wrapper for already-encoded JSON, e.g. a data
+  frame's rows; deliberately not a `str` subclass or dataclass, which the
+  encoder would handle itself without calling the hook) and an `orjson.Fragment`
+  (code that still constructs one, e.g. an unmigrated dependency; support ends
+  after 2027-07-01) are converted
+  to a `Fragment` of the library in use; number types (`numpy.int64`,
+  `numpy.float64`) become `int`/`float`, like Jupyter's `json_default` (which
+  shinywidgets copies), so a `numpy.float64` `NaN` also becomes `null`; named
+  tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
+  `Timestamp`, which `meteorjson` rejects) become ISO strings, and pandas'
+  `NaT` becomes `null`. Iterables are deliberately not turned into lists, which
+  would send a pandas `DataFrame` as its column names. `meteorjson.OPT_NON_STR_KEYS`
+  is always on, so keys that are not exactly `str` (output ids are
+  `ResolvedId`; pandas' `value_counts().to_dict()` has `int` keys) are written
+  as `json` writes them, in the same single call. It costs about 1.7x on
+  messages with many dict keys, still well ahead of `json`; only float keys
+  differ in text (`1e-7` vs `1e-07`, a `NaN` key becomes `"null"`). There is
+  deliberately no stdlib `json` fallback: what `meteorjson` still rejects is
+  either unencodable (a `set`, a `DataFrame`) or not worth sending (ints beyond
+  64 bits, which the browser rounds anyway; strings with lone surrogates,
+  which aren't valid Unicode). Values from app code are encoded where they're
+  handed over, by `encode_or_raise()`, so a failure is raised in the context
+  that produced the value, with a `TypeError` naming it:
+  `OutBoundMessageQueues.set_value()` runs inside `output_obs`'s `try` and its
+  OpenTelemetry span, so a bad output value becomes that output's error (other
+  outputs and the session are unaffected) and the span records it, and
   `send_custom_message()`, `add_input_message()` (behind `ui.update_*()`),
   and every `_send_message_sync()` caller (notifications, modals, progress,
   toasts, insert/remove UI) raise at their caller (so in an Effect they close
   the session like any other Effect error). A `set_message_handler()`
   handler's return value is encoded inside `_dispatch()`'s `try`, so one that
   can't be sent becomes an error response to that request. `values` and the
-  queued input updates therefore hold `orjson.Fragment`s; `test_values` keeps
-  the raw values for snapshots. The `TypeError` chains `orjson`'s error as
-  its cause (`orjson` doesn't say where in the value it failed).
-  Code that reads a value with a `Fragment` in it
+  queued input updates therefore hold `JsonFragment`s (inside Shiny, as
+  outside, already-encoded JSON is a `JsonFragment`; it becomes the library's
+  `Fragment` only in the `default=` hook, as it's encoded); `test_values`
+  keeps the raw values for snapshots. The `TypeError` chains `meteorjson`'s
+  error as its cause (`meteorjson` doesn't say where in the value it failed).
+  Code that reads a value with a `JsonFragment` or `Fragment` in it
   (e.g. a `snapshot_preprocess()` function) gets it through
-  `decode_fragments()`. Don't hand a `Fragment` to anything but
-  `encode_value()` or `orjson.dumps()`.
+  `decode_fragments()`, which accepts all three. There is one way in for app
+  code, `JsonFragment(value)`, which converts any of them (its
+  `to_str()`/`to_bytes()`/`to_python()` methods read it), and one inside Shiny,
+  `_json.get_fragment(value)`, which gives the library `Fragment` for any of
+  them, or `None` for other values. A
+  `JsonFragment` holds only the library's `Fragment`, made once when it's
+  constructed; `to_bytes()` and `to_str()` copy the text out with `dumps()`,
+  which is fine as app code rarely reads it back).
+  Use `JsonFragment` in type hints, never `_json.Fragment`: public signatures
+  (`MappingOrFragment`, `set_message_handler()`'s handler) name only
+  `JsonFragment`; a raw library `Fragment` still works at runtime. The test-mode snapshot's
+  `_snapshot_safe_value()` encodes through its own `default=` hook
+  (`_snapshot_default()`), which calls `to_json_default()` first (so the
+  snapshot holds what the browser gets, e.g. `np.int64(3)` as `3`) and falls
+  back to `str()` only for values that can't be sent (e.g. a `set`). Both hooks
+  get the fragment from `_json.get_fragment()`, so any new `default=`
+  hook should call it first; an
+  encoder with a bare `default=str` would snapshot a data frame's rows as the
+  text `"JsonFragment(b'...')"`. Don't hand a `JsonFragment` or `Fragment` to anything but
+  `python_to_json()`, `decode_fragments()`, or `_snapshot_safe_value()`.
 - **`_send_message_sync` doesn't guarantee completion.** It returns a future;
   large messages or backpressure finish later, and send errors end up in the
   ignored future, not raised at the call site. Encoding errors are the

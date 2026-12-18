@@ -285,7 +285,7 @@ pytest tests/playwright/
 - **questionary**: Interactive CLI prompts
 - **python-multipart**: File upload handling
 - **narwhals** (>=1.10.0): DataFrame abstraction layer
-- **orjson** (>=3.10.7): Fast JSON serialization
+- **meteorjson** (>=3.13.0): Fast JSON serialization (actively maintained fork of orjson; Pyodide uses its bundled orjson instead, via `shiny/_json.py`)
 
 ### Development Dependencies
 - **black** (>=26.1.0): Code formatting

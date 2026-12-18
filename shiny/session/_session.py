@@ -4,11 +4,8 @@ __all__ = ("Session", "Inputs", "Outputs", "ClientData")
 import asyncio
 import contextlib
 import dataclasses
-import datetime
 import enum
 import functools
-import json
-import numbers
 import os
 import re
 import sys
@@ -28,14 +25,12 @@ from typing import (
     Generator,
     Iterable,
     Literal,
-    Mapping,
     Optional,
     Union,
     cast,
     overload,
 )
 
-import orjson
 from htmltools import TagChild, TagList
 from opentelemetry.context import Context as OtelContext
 from opentelemetry.trace import Span, Status, StatusCode, set_span_in_context
@@ -53,6 +48,14 @@ from .._connection import Connection, ConnectionClosed
 from .._deprecated import warn_deprecated
 from .._docstring import add_example
 from .._fileupload import FileInfo, FileUploadManager
+from .._json import (
+    JSONDecodeError,
+    JSONEncodeError,
+    decode_fragments,
+    json_to_python,
+    python_to_json,
+    to_json_default,
+)
 from .._namespaces import Id, Root
 from .._typing_extensions import NotRequired, TypedDict
 from .._utils import wrap_async
@@ -82,6 +85,7 @@ from ..reactive._core import _enclosing_run, _reactive_environment
 from ..render.renderer import Renderer, RendererT
 from ..testmode import _snapshot_preprocess_file_input
 from ..types import (
+    JsonFragment,
     Jsonifiable,
     MappingOrFragment,
     SafeException,
@@ -185,12 +189,12 @@ class QueuedInputMessage(TypedDict):
     """An update to an input, encoded when it was queued."""
 
     id: str
-    message: orjson.Fragment
+    message: JsonFragment
 
 
 class OutBoundMessageQueues:
     def __init__(self, record_test_values: bool = False):
-        self.values: dict[str, orjson.Fragment | None] = {}
+        self.values: dict[str, JsonFragment | None] = {}
         self.errors: dict[str, OutputErrorMessage] = {}
         self.input_messages: list[QueuedInputMessage] = []
 
@@ -233,7 +237,7 @@ class OutBoundMessageQueues:
         """
         Queue output `id`'s value, raising a `TypeError` if it can't be encoded.
         """
-        self.values[id] = orjson.Fragment(
+        self.values[id] = JsonFragment(
             encode_or_raise(value, what=f"the value of output '{id}'")
         )
         # remove from self.errors
@@ -278,7 +282,7 @@ class OutBoundMessageQueues:
         """
         Queue an update to input `id`, raising a `TypeError` if it can't be encoded.
         """
-        encoded = orjson.Fragment(
+        encoded = JsonFragment(
             encode_or_raise(message, what=f"the update to input '{id}'")
         )
         self.input_messages.append({"id": id, "message": encoded})
@@ -670,12 +674,13 @@ class Session(ABC):
         message
             The message to send. If it holds a value that can't be sent as JSON (such
             as a ``set`` or a NumPy array), a ``TypeError`` naming ``type`` is raised.
-            To send JSON you've already encoded, pass it as an
-            ``orjson.Fragment``: it's embedded in the message as-is instead of being
-            encoded again, and the JavaScript handler receives the parsed object.
-            It must be UTF-8 (``bytes`` that aren't raise ``UnicodeDecodeError``), but
-            it isn't otherwise validated: invalid JSON is only caught by the browser,
-            which drops the message.
+            To send JSON you've already encoded, wrap it in a
+            :class:`~shiny.types.JsonFragment`:
+            it's embedded in the message as-is instead of being encoded again, and the
+            JavaScript handler receives the parsed object. It must be UTF-8 (``bytes``
+            that aren't raise ``UnicodeDecodeError``), but it isn't otherwise
+            validated: invalid JSON is only caught by the browser, which drops the
+            message.
 
         Note
         ----
@@ -862,8 +867,8 @@ class Session(ABC):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -896,10 +901,10 @@ class Session(ABC):
             The handler function to be called when the client makes a message for the
             given name.  The handler function should take any number of arguments that
             are provided by the client and return a JSON-serializable object. To
-            return JSON you've already encoded, wrap it in an ``orjson.Fragment``:
-            it's embedded in the response as-is, and the client's ``makeRequest()``
-            receives the parsed value. A value that can't be sent is answered with an
-            error.
+            return JSON you've already encoded, wrap it in a
+            :class:`~shiny.types.JsonFragment`: it's embedded in the
+            response as-is, and the client's ``makeRequest()`` receives the parsed value. A
+            value that can't be sent is answered with an error.
 
             If the value is `None`, then the handler at `name` will be removed.
         _handler_session
@@ -1042,7 +1047,7 @@ def credentials_header(conn: HTTPConnection) -> str | None:
 
 def credentials_user(header: str) -> str | None:
     try:
-        creds = json.loads(header)
+        creds = json_to_python(header)
     except ValueError:
         return None
     if not isinstance(creds, dict):
@@ -1148,7 +1153,7 @@ class AppSession(Session):
         self._output_flush_again: bool = False
         self._message_handlers: dict[
             str,
-            tuple[Callable[..., Awaitable[object | orjson.Fragment]], Session],
+            tuple[Callable[..., Awaitable[object | JsonFragment]], Session],
         ] = {}
         """
         Dictionary of message handlers for the session.
@@ -1178,7 +1183,7 @@ class AppSession(Session):
         credentials_json = credentials_header(self.http_conn)
         if credentials_json:
             try:
-                creds = json.loads(credentials_json)
+                creds = cast(dict[str, Any], json_to_python(credentials_json))
                 self._user = creds["user"]
                 self._groups = creds["groups"]
             except Exception as e:
@@ -1307,10 +1312,8 @@ class AppSession(Session):
                         _print_debug("RECV: " + message)
 
                     try:
-                        message_obj = json.loads(
-                            message, object_hook=_utils.lists_to_tuples
-                        )
-                    except json.JSONDecodeError:
+                        message_obj = _utils.lists_to_tuples(json_to_python(message))
+                    except JSONDecodeError:
                         warnings.warn(
                             "ERROR: Invalid JSON message", SessionWarning, stacklevel=2
                         )
@@ -1508,7 +1511,7 @@ class AppSession(Session):
                 value = await async_func(*message["args"])
             # Encode here, so a value that can't be sent becomes an error response
             # instead of closing the session and leaving the request unanswered
-            response = orjson.Fragment(
+            response = JsonFragment(
                 encode_or_raise(value, what=f"the response to '{message['method']}'")
             )
         except Exception as e:
@@ -1782,7 +1785,7 @@ class AppSession(Session):
             return PlainTextResponse(f"Invalid format requested: {fmt}", 400)
 
         # `sortC`: R uses this to choose radix (C-locale) vs locale-aware key
-        # sorting. orjson always sorts keys by code point (equivalent to R's
+        # sorting. The JSON library always sorts keys by code point (equivalent to R's
         # radix) and has no locale-aware collation, so this is a no-op here -- but
         # it is validated the same way R does ("1" or not supplied).
         sort_c = request.query_params.get("sortC")
@@ -1804,7 +1807,7 @@ class AppSession(Session):
             want_output=want["output"],
             want_export=want["export"],
         )
-        body = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+        body = python_to_json(payload, sort_keys=True)
         return Response(content=body, media_type="application/json")
 
     async def _build_test_snapshot(
@@ -1885,7 +1888,7 @@ class AppSession(Session):
         type: str,
         message: MappingOrFragment,
     ) -> None:
-        encoded = orjson.Fragment(
+        encoded = JsonFragment(
             encode_or_raise(message, what=f"custom message '{type}'")
         )
         await self._send_message({"custom": {type: encoded}})
@@ -2258,8 +2261,8 @@ class AppSession(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -2497,8 +2500,8 @@ class SessionProxy(Session):
         self,
         name: str,
         handler: (
-            Callable[..., object | orjson.Fragment]
-            | Callable[..., Awaitable[object | orjson.Fragment]]
+            Callable[..., object | JsonFragment]
+            | Callable[..., Awaitable[object | JsonFragment]]
             | None
         ),
         *,
@@ -2582,9 +2585,9 @@ def encode_message(message: dict[str, object]) -> str:
 
 def encode_or_raise(value: object, *, what: str) -> bytes:
     """
-    `encode_value()` for a value handed to Shiny by app code, raising a `TypeError`
+    `python_to_json()` for a value handed to Shiny by app code, raising a `TypeError`
     that names `what` couldn't be sent (e.g. "the value of output 'plot'"). The
-    `orjson` error is kept as its cause, so the traceback also shows the `default=`
+    JSON library's error is kept as its cause, so the traceback also shows the `default=`
     hook's own error (e.g. from a value's `isoformat()`).
 
     Encoding where the value is handed over, rather than when the message is sent,
@@ -2593,65 +2596,11 @@ def encode_or_raise(value: object, *, what: str) -> bytes:
     the caller.
     """
     try:
-        return encode_value(value)
-    except orjson.JSONEncodeError as e:
-        # `orjson` keeps the `default=` hook's clearer message as the cause
+        return python_to_json(value)
+    except JSONEncodeError as e:
+        # The JSON library keeps the `default=` hook's clearer message as the cause
         reason = e.__cause__ if isinstance(e.__cause__, TypeError) else e
         raise TypeError(f"Can't send {what} to the browser: {reason}") from e
-
-
-def encode_value(value: object) -> bytes:
-    """
-    JSON-encode a value with `orjson`, raising `orjson.JSONEncodeError` (a
-    `TypeError`) if it can't be encoded.
-
-    `orjson` is several times faster than `json` and embeds `orjson.Fragment` values
-    (JSON that is already encoded) as they are. Dict keys that are not exactly `str`
-    (such as a `ResolvedId`, or the `int` keys of pandas' `value_counts().to_dict()`)
-    are written as `json` writes them. `orjson` rejects integers beyond 64 bits (the
-    browser would round them anyway) and strings with lone surrogates.
-    """
-    return orjson.dumps(
-        value,
-        default=orjson_default,
-        option=orjson.OPT_NON_STR_KEYS,
-    )
-
-
-def orjson_default(value: object) -> object:
-    """
-    `orjson.dumps(default=)` hook for values `orjson` rejects.
-
-    Number types such as `numpy.int64` and `numpy.float64` become `int` and `float`,
-    as in Jupyter's `json_default` (and so in shinywidgets). Unlike Jupyter's, it
-    doesn't turn iterables into lists, which would send a data frame as just its
-    column names. Named tuples become lists, as `json` sends them. Subclasses of
-    `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
-    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
-    Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
-    isn't a number type, becomes `bool`.
-    """
-    # Look numpy up rather than import it: it's optional, and a value can only be a
-    # `numpy.bool_` if numpy is already imported
-    numpy = sys.modules.get("numpy")
-    if numpy is not None and isinstance(value, numpy.bool_):
-        return bool(value)
-    if isinstance(value, numbers.Integral):
-        return int(value)
-    if isinstance(value, numbers.Real):
-        # `orjson` sends `NaN` and infinities as `null`
-        return float(value)
-    if isinstance(value, tuple):
-        return list(cast("tuple[object, ...]", value))
-    if isinstance(value, (datetime.date, datetime.time)):
-        # pandas' `NaT` is the only one not equal to itself
-        if value != value:
-            return None
-        return value.isoformat()
-    if isinstance(value, Mapping):
-        # e.g. a `MappingProxyType`; `orjson` only takes `dict`s
-        return dict(cast("Mapping[object, object]", value))
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def _print_debug(text: str) -> None:
@@ -2662,22 +2611,6 @@ def _print_debug(text: str) -> None:
     """
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
-
-
-def decode_fragments(value: object) -> object:
-    """
-    Replace each `orjson.Fragment` in `value` (and its nested `dict`s and `list`s) with
-    the Python objects it encodes, for code that needs to read them (e.g. a data frame's
-    rows given to a `snapshot_preprocess()` function).
-    """
-    if isinstance(value, orjson.Fragment):
-        return orjson.loads(orjson.dumps(value))
-    if isinstance(value, dict):
-        items = cast("dict[object, object]", value)
-        return {key: decode_fragments(v) for key, v in items.items()}
-    if isinstance(value, list):
-        return [decode_fragments(v) for v in cast("list[object]", value)]
-    return value
 
 
 # ======================================================================================
@@ -2693,15 +2626,28 @@ def _snapshot_safe_value(value: Any) -> Any:
     """
     Coerce a value into something JSON-serializable for a test snapshot.
 
-    Best-effort: values that orjson cannot encode are stringified via
-    `default=str`. If serialization still fails (e.g. `str()` raises), a visible,
-    non-fatal marker is returned so a single bad value never fails the whole
-    snapshot.
+    Best-effort: values are encoded the way they're sent to the browser (so JSON
+    that is already encoded, e.g. a data frame's rows, is decoded), and values that
+    can't be sent are stringified with `str()`. If serialization still fails (e.g.
+    `str()` raises), a visible, non-fatal marker is returned so a single bad value
+    never fails the whole snapshot.
     """
     try:
-        return orjson.loads(orjson.dumps(value, default=str))
+        return json_to_python(python_to_json(value, default=_snapshot_default))
     except Exception as e:
         return {"__shiny_serialization_error__": str(e)}
+
+
+def _snapshot_default(value: object) -> object:
+    """
+    `dumps(default=)` hook for a test snapshot: encodes a value the way it's sent to
+    the browser, or as its `str()` if it can't be sent (e.g. a `set`), so one such
+    value doesn't fail the whole snapshot.
+    """
+    try:
+        return to_json_default(value)
+    except TypeError:
+        return str(value)
 
 
 def _filter_snapshot_block(block: dict[str, Any], spec: str | None) -> dict[str, Any]:

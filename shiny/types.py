@@ -6,6 +6,8 @@ __all__ = (
     "MISSING",
     "MISSING_TYPE",
     "Jsonifiable",
+    "JsonifiableDict",
+    "JsonFragment",
     "MappingOrFragment",
     "FileInfo",
     "ImgData",
@@ -18,23 +20,21 @@ from typing import (
     TYPE_CHECKING,
     Any,
     BinaryIO,
-    Dict,
     List,
     Literal,
     Mapping,
     NamedTuple,
     Optional,
     Protocol,
-    Sequence,
     Tuple,
     TypeVar,
     Union,
 )
 
-import orjson
 from htmltools import TagChild
 
 from ._docstring import add_example
+from ._json import JsonFragment, Jsonifiable, JsonifiableDict
 from ._typing_extensions import NotRequired, TypedDict
 
 if TYPE_CHECKING:
@@ -370,44 +370,8 @@ class BrushInfo(TypedDict):
     # .nonce: float
 
 
-# https://github.com/python/cpython/blob/df1eec3dae3b1eddff819fd70f58b03b3fbd0eda/Lib/json/encoder.py#L77-L95
-# +-------------------+---------------+
-# | Python            | JSON          |
-# +===================+===============+
-# | dict              | object        |
-# +-------------------+---------------+
-# | list, tuple       | array         |
-# +-------------------+---------------+
-# | str               | string        |
-# +-------------------+---------------+
-# | int, float        | number        |
-# +-------------------+---------------+
-# | True              | true          |
-# +-------------------+---------------+
-# | False             | false         |
-# +-------------------+---------------+
-# | None              | null          |
-# +-------------------+---------------+
-Jsonifiable = Union[
-    str,
-    int,
-    float,
-    bool,
-    None,
-    # Read-only `Sequence`/`Mapping` rather than invariant `List`/`Dict`, so values
-    # like `dict[str, int]` type-check. The trade-off: type checkers also accept
-    # other sequences (`range`, `deque`, `bytes`, ...), but only `list` and `tuple`
-    # (and their subclasses) serialize; anything else raises at send time. Any
-    # mapping serializes.
-    Sequence["Jsonifiable"],
-    Mapping[str, "Jsonifiable"],
-]
-
-JsonifiableDict = Dict[str, Jsonifiable]
-
-MappingOrFragment = Union[Mapping[str, object], orjson.Fragment]
+MappingOrFragment = Union[Mapping[str, object], JsonFragment]
 """
 A message to send to the browser: a mapping with `str` keys, or JSON that is already
-encoded, wrapped in an `orjson.Fragment`. A `Fragment` is embedded in the message as-is,
-so it isn't encoded again, and the browser receives the parsed value.
+encoded, wrapped in a :class:`~shiny.types.JsonFragment`.
 """

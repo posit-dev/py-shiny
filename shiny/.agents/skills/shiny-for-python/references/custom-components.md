@@ -120,9 +120,9 @@ run code right before/after values are sent to the client, use
 `@session.on_flush` / `@session.on_flushed` (see `references/session-lifecycle.md`).
 
 If the payload is already JSON (e.g. a large file or API response), don't
-`json.loads()` it into a dict first: wrap it in `orjson.Fragment` (`orjson`
-ships with shiny) and it's sent as-is. The handler still receives a parsed
-object. It must be UTF-8 (other bytes raise `UnicodeDecodeError`); decode
+`json.loads()` it into a dict first: wrap it in `shiny.types.JsonFragment` and it's
+sent as-is, as the whole message or nested inside one. The handler still
+receives a parsed object. It must be UTF-8 (other bytes raise `UnicodeDecodeError`); decode
 other encodings first, e.g. `Path(...).read_text(encoding="latin-1")`. Beyond
 that Shiny doesn't validate it; invalid JSON is dropped by the browser with a
 console error.
@@ -130,11 +130,24 @@ console error.
 ```python
 from pathlib import Path
 
-import orjson
+from shiny.types import JsonFragment
 
-payload = orjson.Fragment(Path("rows.json").read_bytes())
+payload = JsonFragment(Path("rows.json").read_bytes())
 await session.send_custom_message("rows", payload)
 ```
+
+To combine fragments, put them in a `dict` or `list` and pass that to Shiny.
+To encode the combined value once (e.g. when the app starts), use
+`JsonFragment.from_python()`. Don't use `json.dumps()`: it can't read a
+`JsonFragment` and raises a `TypeError`.
+
+```python
+rows = JsonFragment(Path("rows.json").read_bytes())
+payload = JsonFragment.from_python({"rows": rows, "updated": "2026-12-17"})
+```
+
+To read a `JsonFragment` on the server, use its `to_str()` or `to_bytes()` for
+the JSON text, or `to_python()` for the decoded Python objects.
 
 ## Quick reference
 

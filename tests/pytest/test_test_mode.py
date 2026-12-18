@@ -3,26 +3,34 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from types import MappingProxyType, SimpleNamespace
+from typing import Any, Callable, cast
 
+import meteorjson
+import numpy as np
 import orjson
+import pandas as pd
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
 
-from shiny import App, reactive, ui
+from shiny import App, Inputs, Outputs, Session, reactive, render, ui
 from shiny._connection import MockConnection
+from shiny._json import json_to_python, python_to_json
 from shiny._utils import is_test_mode
 from shiny.session._session import (
     AppSession,
     OutBoundMessageQueues,
     OutputErrorMessage,
+    _snapshot_safe_value,
 )
 from shiny.session._utils import (
     session_context,
 )
 from shiny.testmode import export_test_values
+from shiny.types import JsonFragment
+
+from .test_shinysession import running_session, wait_for_sent
 
 BOOM: OutputErrorMessage = {"message": "boom", "call": None, "type": None}
 
@@ -281,6 +289,100 @@ def test_snapshot_safe_value() -> None:
     assert "__shiny_serialization_error__" in out
 
 
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        JsonFragment("[[1],[2]]"),
+        JsonFragment(b"[[1],[2]]"),
+        meteorjson.Fragment(b"[[1],[2]]"),
+        orjson.Fragment(b"[[1],[2]]"),
+    ],
+    ids=["JSON str", "JSON bytes", "meteorjson.Fragment", "orjson.Fragment"],
+)
+def test_snapshot_safe_value_decodes_already_encoded_json(encoded: object) -> None:
+    from shiny.session._session import _snapshot_safe_value
+
+    # Not its `str()`, e.g. "JsonFragment('[[1],[2]]')"
+    assert _snapshot_safe_value({"rows": [encoded]}) == {"rows": [[[1], [2]]]}
+
+
+def _text(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.text
+    def out() -> str:
+        return "hi"
+
+
+def _code(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.code
+    def out() -> str:
+        return "x = 1"
+
+
+def _ui(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.ui
+    def out() -> ui.Tag:
+        return ui.div("hi", class_="a")
+
+
+def _table(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.table
+    def out() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+
+def _data_frame(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+
+
+def _data_grid(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> render.DataGrid[pd.DataFrame]:
+        return render.DataGrid(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+
+
+def _data_table(input: Inputs, output: Outputs, session: Session) -> None:
+    @render.data_frame
+    def out() -> render.DataTable[pd.DataFrame]:
+        return render.DataTable(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+
+
+@pytest.mark.parametrize(
+    "server",
+    [_text, _code, _ui, _table, _data_frame, _data_grid, _data_table],
+    ids=["text", "code", "ui", "table", "data_frame", "DataGrid", "DataTable"],
+)
+@pytest.mark.asyncio
+async def test_output_snapshot_is_the_value_sent_to_the_browser(
+    server: Callable[[Inputs, Outputs, Session], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    async with running_session(server, visible=["out"]) as (conn, sess):
+        sent = await wait_for_sent(conn, lambda m: "out" in m.get("values", {}))
+        (message,) = [m for m in sent if "out" in m.get("values", {})]
+
+        snapshot = await cast(AppSession, sess)._build_test_snapshot(want_output="1")
+
+    assert snapshot["output"]["out"] == message["values"]["out"]
+
+
+@pytest.mark.asyncio
+async def test_data_frame_output_snapshot_has_its_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    async with running_session(_data_frame, visible=["out"]) as (conn, sess):
+        await wait_for_sent(conn, lambda m: "out" in m.get("values", {}))
+
+        snapshot = await cast(AppSession, sess)._build_test_snapshot(want_output="1")
+
+    payload = snapshot["output"]["out"]["payload"]
+    assert payload["columns"] == ["a", "b"]
+    assert payload["data"] == [[1, "x"], [2, "y"]]
+
+
 def test_get_test_snapshot_url() -> None:
     session = _make_app_session()
     url = session.get_test_snapshot_url()
@@ -309,9 +411,9 @@ async def test_snapshot_endpoint_returns_state(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
 
     assert body["input"]["x"] == 10
     assert body["output"]["out1"] == "hello"
@@ -336,9 +438,9 @@ async def test_snapshot_endpoint_silence_after_value_retains_value(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["out1"] == "hello"
 
 
@@ -356,9 +458,9 @@ async def test_snapshot_endpoint_silence_after_error_retains_error(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["out1"] == {"__shiny_output_error__": "boom"}
 
 
@@ -375,9 +477,9 @@ async def test_snapshot_endpoint_silence_on_first_run_omits_output(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert "out1" not in body["output"]
 
 
@@ -415,9 +517,9 @@ async def test_snapshot_endpoint_export_error_marker(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert "__shiny_serialization_error__" in body["export"]["bad_value"]
     assert "__shiny_serialization_error__" in body["export"]["raises"]
 
@@ -444,10 +546,10 @@ def test_app_test_mode_none_follows_env(monkeypatch: pytest.MonkeyPatch) -> None
 async def test_snapshot_endpoint_handles_resolved_id_output_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Output ids are `ResolvedId` (a `str` subclass). orjson rejects `str`
+    # Output ids are `ResolvedId` (a `str` subclass). meteorjson rejects `str`
     # subclasses as dict keys ("Dict key must be str"), so the snapshot handler
     # must coerce them to plain `str` before serializing.
-    import orjson
+    import meteorjson
 
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
@@ -460,7 +562,7 @@ async def test_snapshot_endpoint_handles_resolved_id_output_keys(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["greeting"] == "hi"
 
 
@@ -494,7 +596,7 @@ async def test_snapshot_endpoint_format_param(
 async def test_snapshot_endpoint_block_filtering(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import orjson
+    import meteorjson
 
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
@@ -511,7 +613,7 @@ async def test_snapshot_endpoint_block_filtering(
                 _snapshot_request(qs), "dataobj", "shinytest"
             ),
         )
-        return orjson.loads(resp.body)
+        return meteorjson.loads(resp.body)
 
     # No params -> all three blocks (py-shiny convenience default; R returns 400).
     allb = await snap(b"")
@@ -617,9 +719,9 @@ async def test_input_snapshot_preprocess_applied(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["input"]["t"] == "<time>"
     assert body["input"]["x"] == 20
 
@@ -628,7 +730,58 @@ async def test_input_snapshot_preprocess_applied(
 async def test_output_snapshot_preprocess_sees_decoded_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A data frame's rows are an `orjson.Fragment`, which can't be indexed or compared
+    # A data frame's rows are a `meteorjson.Fragment`, which can't be indexed or compared
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    session = _make_app_session()
+    session._outbound_message_queues.set_value(
+        "df", {"payload": {"data": meteorjson.Fragment(b"[[1],[2],[3]]")}}
+    )
+    seen: list[object] = []
+
+    async def first_row(value: Any) -> Any:
+        seen.append(value)
+        return value["payload"]["data"][:1]
+
+    renderer = SimpleNamespace(_snapshot_preprocess_fn=first_row)
+    session.output._outputs["df"] = cast(Any, SimpleNamespace(renderer=renderer))
+
+    snapshot = await session._build_test_snapshot(want_output="1")
+
+    assert seen == [{"payload": {"data": [[1], [2], [3]]}}]
+    assert snapshot["output"]["df"] == [[1]]
+
+
+@pytest.mark.asyncio
+async def test_output_snapshot_preprocess_sees_decoded_rows_from_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `to_payload()` gives a data frame's rows as a `JsonFragment`
+    monkeypatch.setenv("SHINY_TESTMODE", "1")
+    session = _make_app_session()
+    session._outbound_message_queues.set_value(
+        "df", {"payload": {"data": JsonFragment("[[1],[2],[3]]")}}
+    )
+    seen: list[object] = []
+
+    async def first_row(value: Any) -> Any:
+        seen.append(value)
+        return value["payload"]["data"][:1]
+
+    renderer = SimpleNamespace(_snapshot_preprocess_fn=first_row)
+    session.output._outputs["df"] = cast(Any, SimpleNamespace(renderer=renderer))
+
+    snapshot = await session._build_test_snapshot(want_output="1")
+
+    assert seen == [{"payload": {"data": [[1], [2], [3]]}}]
+    assert snapshot["output"]["df"] == [[1]]
+
+
+@pytest.mark.asyncio
+async def test_output_snapshot_preprocess_sees_decoded_rows_from_orjson_fragment_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Compat: `decode_fragments()` also decodes an `orjson.Fragment` (e.g. from an
+    # unmigrated dependency such as py-shinywidgets).
     monkeypatch.setenv("SHINY_TESTMODE", "1")
     session = _make_app_session()
     session._outbound_message_queues.set_value(
@@ -668,9 +821,9 @@ async def test_input_snapshot_preprocess_namespaced(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["input"]["mod1-y"] == 101
 
 
@@ -692,9 +845,9 @@ async def test_input_snapshot_preprocess_error_marker(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     # A raising preprocessor becomes a visible, non-fatal marker; other keys
     # are unaffected.
     assert body["input"]["bad"] == {"__shiny_snapshot_preprocess_error__": "boom"}
@@ -716,9 +869,9 @@ async def test_input_snapshot_preprocess_reregister_overwrites(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["input"]["x"] == "second"
 
 
@@ -762,9 +915,9 @@ async def test_output_snapshot_preprocess_applied(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["out1"] == "<scrubbed>"
     assert body["output"]["out2"] == "HELLO"
     assert body["output"]["out3"] == "raw"
@@ -807,9 +960,9 @@ async def test_output_snapshot_preprocess_error_marker_and_bypass(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["bad"] == {"__shiny_snapshot_preprocess_error__": "boom"}
     assert body["output"]["errored"] == {"__shiny_output_error__": "kaput"}
 
@@ -831,9 +984,9 @@ async def test_snapshot_preprocess_input_free_function(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["input"]["x"] == 2
 
 
@@ -911,9 +1064,9 @@ async def test_upload_end_auto_registers_file_scrub(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     # The live input value keeps the real tempdir path; only the snapshot is
     # scrubbed to the basename (matching R's snapshotPreprocessorFileInput).
     assert body["input"]["file1"] == [
@@ -947,9 +1100,9 @@ async def test_snapshot_preprocess_output_namespaced(
         Response,
         await session._handle_request_impl(_snapshot_request(), "dataobj", "shinytest"),
     )
-    import orjson
+    import meteorjson
 
-    body = orjson.loads(resp.body)
+    body = meteorjson.loads(resp.body)
     assert body["output"]["mod1-out1"] == "HELLO"
 
 
@@ -995,3 +1148,24 @@ async def test_file_restore_handler_registers_snapshot_preprocess(
         assert ResolvedId("file1") in session.input._snapshot_preprocessors
     finally:
         await session._run_session_ended_tasks()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(3), 3),
+        (np.float64(1.5), 1.5),
+        (np.bool_(True), True),
+        (pd.Timestamp("2026-01-02"), "2026-01-02T00:00:00"),
+        (pd.NaT, None),
+        (MappingProxyType({"a": 1}), {"a": 1}),
+        ({1, 2}, "{1, 2}"),
+    ],
+    ids=["int64", "float64", "bool_", "Timestamp", "NaT", "mappingproxy", "set"],
+)
+def test_snapshot_safe_value_matches_what_the_browser_gets(
+    value: object, expected: object
+) -> None:
+    assert _snapshot_safe_value({"v": value}) == {"v": expected}
+    if not isinstance(value, set):
+        assert json_to_python(python_to_json({"v": value})) == {"v": expected}

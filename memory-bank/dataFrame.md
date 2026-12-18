@@ -57,20 +57,19 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   `series_contains_htmltoolslike()` finds a tag node in the first ~1000 values.
   pandas `date` columns have `object` dtype, so they get the `object` hint (and
   the HTML scan), not `date`.
-- Rows go through `orjson` with a `default=` hook: tag nodes are rendered with
-  `session._process_ui()` into `CellHtml` (`{"isShinyHtml": true, "obj": ...}`)
-  with deps stripped and collected into deduped `htmlDeps`; any other non-JSON
-  value becomes `str(val)`. orjson encodes stdlib `datetime`/`date`/`time`
-  itself (ISO, `T` separator) but not pandas `Timestamp`/`Timedelta`/`NaT`/`NA`,
-  `timedelta`, or `Decimal`, which go through the hook. So polars sends
-  `"2000-01-02T00:00:00"` where pandas sends `"2000-01-02 00:00:00"`;
-  `test_serialize_frame` pins both.
-- The rows stay encoded: `FrameJson["data"]` is an `orjson.Fragment`, which the
-  session embeds in the outgoing message as it is (`encode_value()` in
-  `shiny/session/_session.py`). A `Fragment` is opaque, so server code that needs
-  the rows as Python objects has to round-trip it
-  (`orjson.loads(orjson.dumps(fragment))`, as the tests and the test-mode
-  snapshot do).
+- Rows go through `meteorjson` (Trail of Bits' API-compatible, actively maintained
+  fork of `orjson` 3.13.0) with a `default=` hook: tag nodes
+  are rendered with `session._process_ui()` into `CellHtml`
+  (`{"isShinyHtml": true, "obj": ...}`) with deps stripped and collected into
+  deduped `htmlDeps`; any other non-JSON value becomes `str(val)`. meteorjson
+  encodes stdlib `datetime`/`date`/`time` itself (ISO, `T` separator) but not
+  pandas `Timestamp`/`Timedelta`/`NaT`/`NA`, `timedelta`, or `Decimal`, which go
+  through the hook. So polars sends `"2000-01-02T00:00:00"` where pandas sends
+  `"2000-01-02 00:00:00"`; `test_serialize_frame` pins both.
+- The rows stay encoded: `FrameJson["data"]` is a `shiny.types.JsonFragment`, which
+  the session embeds in the outgoing message as it is (`python_to_json()` in
+  `shiny/_json.py`). Server code that needs the rows as Python
+  objects decodes it: `payload["data"].to_python()`.
 - The client renders `CellHtml` with `Shiny.renderContentAsync` and
   `unbindAll`s on cleanup (`cell.tsx`). HTML columns have sorting disabled and
   are not editable.
@@ -85,9 +84,9 @@ Performance choices (benchmarked; keep them when editing):
   fixed cost, so frames with at least as many columns as rows are slower on
   polars and pyarrow. It also keeps pandas' nullable dtypes (`Int64`,
   `boolean`) as Python scalars. `itertuples()`, behind `rows()`, yields numpy
-  scalars for them, which orjson can't encode, so they used to be sent as
+  scalars for them, which meteorjson can't encode, so they used to be sent as
   strings (`test_serialize_frame_pandas_nullable_dtypes_are_json_scalars`).
-- The encoded rows are never decoded on the server. `orjson.loads` briefly needs
+- The encoded rows are never decoded on the server. `meteorjson.loads` briefly needs
   several times the payload size (about +530 MB RSS for 1M rows x 10 floats),
   and used to be the memory peak of `serialize_frame()`, back when the session
   encoded messages with stdlib `json` and so needed Python objects.
