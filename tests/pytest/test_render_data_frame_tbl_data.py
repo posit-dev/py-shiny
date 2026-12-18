@@ -348,7 +348,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "a",
                 "a",
                 True,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -367,7 +367,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "b",
                 "a",
                 False,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -468,7 +468,7 @@ def test_serialize_frame_pandas_nullable_dtypes_are_json_scalars():
         "numeric",
         "boolean",
     ]
-    assert decode_rows(res) == [[1, 1.5, True], ["<NA>", "<NA>", "<NA>"]]
+    assert decode_rows(res) == [[1, 1.5, True], [None, None, None]]
 
 
 def test_serialize_frame_ui_after_non_ui_value_of_another_type():
@@ -483,7 +483,7 @@ def test_serialize_frame_ui_after_non_ui_value_of_another_type():
 
     assert decode_rows(res) == [
         ["1"],
-        ["<NA>"],
+        [None],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<b>x</b>"}}],
         ["2"],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<i>y</i>"}}],
@@ -764,3 +764,53 @@ def test_dtype_coverage():
         errs.append(f"Missing: {dtype_name}")
 
     assert not errs, "Missing narwhals dtype implementations:\n" + "\n".join(errs)
+
+
+def test_serialize_frame_dates_match_across_pandas_and_polars():
+    when = [datetime(2026, 1, 2, 9, 30), None]
+    pandas_rows = serialize_frame(pd.DataFrame({"when": when}))
+    polars_rows = serialize_frame(pl.DataFrame({"when": when}))
+
+    # A pandas `Timestamp` is ISO 8601 text, like a `datetime`, and `NaT` is `null`
+    # (an empty cell), not the text "NaT"
+    expected = '[["2026-01-02T09:30:00"],[null]]'
+    assert pandas_rows["data"].to_str() == expected
+    assert polars_rows["data"].to_str() == expected
+
+
+def test_serialize_frame_missing_values_match_across_pandas_and_polars():
+    pandas_rows = serialize_frame(
+        pd.DataFrame(
+            {
+                "i": pd.array([1, None], dtype="Int64"),
+                "s": pd.array(["a", None], dtype="string"),
+            }
+        )
+    )
+    polars_rows = serialize_frame(pl.DataFrame({"i": [1, None], "s": ["a", None]}))
+
+    # pandas' `NA` is `null` (an empty cell), not the text "<NA>"
+    expected = '[[1,"a"],[null,null]]'
+    assert pandas_rows["data"].to_str() == expected
+    assert polars_rows["data"].to_str() == expected
+
+
+def test_serialize_frame_object_column_numpy_scalars_are_numbers():
+    rows = serialize_frame(
+        pd.DataFrame(
+            {
+                "o": pd.Series(
+                    [np.int64(5), np.float64(1.5), np.bool_(True)], dtype=object
+                )
+            }
+        )
+    )
+
+    # Before, these were sent as their `str()` text: "5", "1.5", "True"
+    assert rows["data"].to_str() == "[[5],[1.5],[true]]"
+
+
+def test_serialize_frame_sends_unencodable_cells_as_text():
+    rows = serialize_frame(pd.DataFrame({"d": [Decimal("1.5")] * 2}))
+
+    assert rows["data"].to_python() == [["1.5"], ["1.5"]]

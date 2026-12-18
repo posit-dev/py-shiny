@@ -275,6 +275,14 @@ async def test_send_message_pandas_timestamp(value: object, want: object):
 
 
 @pytest.mark.asyncio
+async def test_send_message_pandas_na_is_null():
+    # e.g. `ui.update_numeric(value=df["x"].max())` on an empty nullable column
+    text = await sent_text({"custom": {"x": pd.NA}})
+
+    assert strict_json_loads(text) == {"custom": {"x": None}}
+
+
+@pytest.mark.asyncio
 async def test_send_message_iterable_is_not_listified():
     # Listifying iterables, as Jupyter's encoder does, would send a data frame as just
     # its column names

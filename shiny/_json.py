@@ -262,7 +262,8 @@ def to_json_default(value: object) -> object:
     doesn't turn iterables into lists, which would send a data frame as just its
     column names. Named tuples become lists, as `json` sends them. Subclasses of
     `datetime`, `date`, and `time`, such as pandas' `Timestamp`, become ISO 8601
-    strings like the classes themselves, as in Jupyter; pandas' `NaT` becomes `null`.
+    strings like the classes themselves, as in Jupyter; pandas' `NaT` and `NA` become
+    `null`.
     Other mappings, such as a `MappingProxyType`, become `dict`s. `numpy.bool_`, which
     isn't a number type, becomes `bool`.
     """
@@ -274,6 +275,10 @@ def to_json_default(value: object) -> object:
     numpy = sys.modules.get("numpy")
     if numpy is not None and isinstance(value, numpy.bool_):
         return bool(value)
+    # Same for pandas, whose `NA` marks a missing value in nullable columns
+    pandas = sys.modules.get("pandas")
+    if pandas is not None and value is pandas.NA:
+        return None
     if isinstance(value, numbers.Integral):
         return int(value)
     if isinstance(value, numbers.Real):

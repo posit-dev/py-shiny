@@ -61,11 +61,14 @@ Serialization details (`serialize_frame`, `serialize_dtype`):
   fork of `orjson` 3.13.0) with a `default=` hook: tag nodes
   are rendered with `session._process_ui()` into `CellHtml`
   (`{"isShinyHtml": true, "obj": ...}`) with deps stripped and collected into
-  deduped `htmlDeps`; any other non-JSON value becomes `str(val)`. meteorjson
-  encodes stdlib `datetime`/`date`/`time` itself (ISO, `T` separator) but not
-  pandas `Timestamp`/`Timedelta`/`NaT`/`NA`, `timedelta`, or `Decimal`, which go
-  through the hook. So polars sends `"2000-01-02T00:00:00"` where pandas sends
-  `"2000-01-02 00:00:00"`; `test_serialize_frame` pins both.
+  deduped `htmlDeps`; any other value goes through `to_json_default()`, as in
+  any message Shiny sends, and becomes `str(val)` only if that raises (e.g.
+  `Decimal`, `timedelta`, pandas `Timedelta`; those types are remembered so
+  the error isn't raised for every cell). So a pandas `Timestamp` is ISO text
+  with a `T`, the same as polars' `datetime`, and `NaT` and `NA` are `null` (an
+  empty cell), the same as a missing polars value;
+  `test_serialize_frame_dates_match_across_pandas_and_polars` and
+  `test_serialize_frame_missing_values_match_across_pandas_and_polars` pin this.
 - The rows stay encoded: `FrameJson["data"]` is a `shiny.types.JsonFragment`, which
   the session embeds in the outgoing message as it is (`python_to_json()` in
   `shiny/_json.py`). Server code that needs the rows as Python
@@ -227,7 +230,8 @@ clicks on a cell that is in edit mode don't toggle row selection
   scanned, and only for `object`/`unknown` dtypes. A column whose first value is
   a plain string and later values are tags may type as `string` (see the
   "Narwhals" section of the `data_frame` docstring).
-- **Unknown objects are `str()`'d** during serialization, not rejected.
+- **Unknown objects are `str()`'d** during serialization, not rejected, once
+  `to_json_default()` can't encode them.
 - **Bounds are loose**: `update_cell_value()` does not check `row < nrow`;
   `as_cell_selection()` silently drops out-of-range rows/cols.
 - **`_resolve_processed_dependencies` compares versions as strings**

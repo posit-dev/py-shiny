@@ -354,7 +354,7 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   shinywidgets copies), so a `numpy.float64` `NaN` also becomes `null`; named
   tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
   `Timestamp`, which `meteorjson` rejects) become ISO strings, and pandas'
-  `NaT` becomes `null`. Iterables are deliberately not turned into lists, which
+  `NaT` and `NA` become `null`. Iterables are deliberately not turned into lists, which
   would send a pandas `DataFrame` as its column names. `meteorjson.OPT_NON_STR_KEYS`
   is always on, so keys that are not exactly `str` (output ids are
   `ResolvedId`; pandas' `value_counts().to_dict()` has `int` keys) are written
