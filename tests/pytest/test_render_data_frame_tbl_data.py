@@ -442,12 +442,12 @@ def test_serialize_frame_numeric_column_names():
         pa.table({"d": pa.array([Decimal("1.50"), Decimal("2.25")])}),
     ],
 )
-def test_serialize_frame_decimals_are_numbers(into_data: IntoDataFrame):
-    # As Shiny sends any `Decimal`; polars and pyarrow also mark the column numeric
+def test_serialize_frame_decimals_are_text(into_data: IntoDataFrame):
+    # Unlike a `Decimal` sent elsewhere, a cell keeps its exact digits
     with session_context(test_session):
         res = serialize_frame(into_data)
 
-    assert decode_rows(res) == [[1.5], [2.25]]
+    assert decode_rows(res) == [["1.50"], ["2.25"]]
 
 
 def test_serialize_frame_pandas_nullable_dtypes_are_json_scalars():
@@ -483,10 +483,10 @@ def test_serialize_frame_ui_after_non_ui_value_of_another_type():
         res = serialize_frame(df)
 
     assert decode_rows(res) == [
-        [1.0],
+        ["1"],
         [None],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<b>x</b>"}}],
-        [2.0],
+        ["2"],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<i>y</i>"}}],
     ]
 

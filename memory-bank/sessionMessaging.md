@@ -355,7 +355,8 @@ Output lifecycle (`Outputs.__call__` -> `output_obs`, an `Effect_`):
   tuples become lists; `datetime`/`date`/`time` subclasses (pandas'
   `Timestamp`, which `meteorjson` rejects) become ISO strings, and pandas'
   `NaT` and `NA` become `null`; a `decimal.Decimal` (not a `numbers.Real`)
-  becomes a `float`, and a NaN one `null`; a numpy array becomes
+  becomes a `float`, and a NaN one `null` (data frame cells keep a `Decimal` as
+  text, for its exact digits); a numpy array becomes
   `ndarray.tolist()`. Other iterables are deliberately not turned into lists, which
   would send a pandas `DataFrame` as its column names. Naive date-times are sent
   as they are, with no offset (Shiny doesn't assume UTC), and values `meteorjson`

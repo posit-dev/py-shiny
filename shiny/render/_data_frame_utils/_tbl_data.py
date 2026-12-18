@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import decimal
 import operator
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, List, SupportsIndex, TypedDict, cast
@@ -288,6 +289,9 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
             return cast(JsonifiableDict, cell_html_obj)
 
         non_ui_types.add(val_type)
+        # Text keeps a decimal's exact digits (e.g. "1.50"), which a float would drop
+        if isinstance(val, decimal.Decimal):
+            return str(val)
         if val_type not in str_types:
             try:
                 return to_json_default(val)

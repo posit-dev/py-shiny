@@ -9,11 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### New features
 
-* Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does (#2696).
-
-### Changes
-
-* `render.DataGrid` and `render.DataTable` now send `decimal.Decimal` cells as numbers instead of text, so a cell holding `Decimal("1.50")` shows `1.5` (#2696).
+* Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
 ## [1.11.0] - 2026-12-18
 
