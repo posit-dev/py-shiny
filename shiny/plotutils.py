@@ -131,6 +131,7 @@ def brushed_points(
     # Find which rows are matches for the panel vars (if present)
     if panelvar1 is None and "panelvar1" in brush["mapping"]:
         panelvar1 = brush["mapping"]["panelvar1"]
+    if panelvar1 is not None:
         if panelvar1 not in new_df:
             raise ValueError(
                 f"brushed_points: `panelvar1` ({panelvar1}) not in dataframe"
@@ -139,6 +140,7 @@ def brushed_points(
 
     if panelvar2 is None and "panelvar2" in brush["mapping"]:
         panelvar2 = brush["mapping"]["panelvar2"]
+    if panelvar2 is not None:
         if panelvar2 not in new_df:
             raise ValueError(
                 f"brushed_points: `panelvar2` ({panelvar2}) not in dataframe"
@@ -285,12 +287,14 @@ def near_points(
     # Find which rows are matches for the panel vars (if present)
     if panelvar1 is None and "panelvar1" in coordinfo["mapping"]:
         panelvar1 = coordinfo["mapping"]["panelvar1"]
+    if panelvar1 is not None:
         if panelvar1 not in new_df:
             raise ValueError(f"near_points: `panelvar1` ({panelvar1}) not in dataframe")
         keep_rows &= new_df[panelvar1] == coordinfo["panelvar1"]  # pyright: ignore
 
     if panelvar2 is None and "panelvar2" in coordinfo["mapping"]:
         panelvar2 = coordinfo["mapping"]["panelvar2"]
+    if panelvar2 is not None:
         if panelvar2 not in new_df:
             raise ValueError(f"near_points: `panelvar2` ({panelvar2}) not in dataframe")
         keep_rows &= new_df[panelvar2] == coordinfo["panelvar2"]  # pyright: ignore
