@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import decimal
 import operator
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, List, SupportsIndex, TypedDict, cast
 
 import narwhals.stable.v1 as nw
-import orjson
 
+from ..._json import python_to_json, to_json_default
 from ..._typing_extensions import TypeIs
 from ...session import Session, require_active_session
-from ...types import Jsonifiable, JsonifiableDict, ListOrTuple
+from ...types import JsonFragment, Jsonifiable, JsonifiableDict, ListOrTuple
 from ._html import as_cell_html, series_contains_htmltoolslike, ui_must_be_processed
 from ._types import (
     CellHtml,
@@ -246,10 +247,10 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     # * This would allow for a single column to be serialized in a single operation
     #   * This would allow for each column to capture the `"html"` type hint properly
     #     for object and unknown columns. Currently, there is no way to determine which
-    #     cells are HTML-like during orjson serialization.
+    #     cells are HTML-like during JSON encoding.
 
     # Faster than `data.rows()` for tall frames, and pandas' nullable dtypes stay
-    # Python scalars (`itertuples()` yields numpy scalars, which orjson can't encode).
+    # Python scalars (`itertuples()` yields numpy scalars, which the JSON library can't encode).
     # shortcut: each column has a fixed cost, so frames with at least as many columns
     # as rows are slower; revisit once narwhals builds rows column-wise
     data_rows = list(zip(*(col.to_list() for col in data.iter_columns())))
@@ -261,10 +262,15 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
     # shortcut: assumes the type decides UI-ness; revisit if an instance can gain
     # `tagify()` on its own
     non_ui_types: set[type] = set()
+    # Value types `to_json_default()` can't encode, so they're sent as `str()`
+    # without raising and catching an error for every cell
+    str_types: set[type] = set()
 
-    # Collect all html deps and dedupe them. Send the html separately from its deps
-    # Otherwise, serialize as `str()`
-    def default_orjson_serializer(val: object) -> Jsonifiable:
+    # Collect all html deps and dedupe them. Send the html separately from its deps.
+    # Otherwise, encode as Shiny encodes any value it sends (e.g. a pandas
+    # `Timestamp` as ISO 8601 text, like a `datetime`, and `NaT` as `null`, like a
+    # missing value from polars), or as `str()` if it can't be sent
+    def data_frame_to_json_default(val: object) -> object:
         nonlocal session
         val_type = type(val)
         if val_type not in non_ui_types and ui_must_be_processed(val):
@@ -282,14 +288,20 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
             cell_html_obj: CellHtml = as_cell_html(processed_ui)
             return cast(JsonifiableDict, cell_html_obj)
 
-        # All other values are serialized as strings
         non_ui_types.add(val_type)
+        # Text keeps a decimal's exact digits (e.g. "1.50"), which a float would drop
+        if isinstance(val, decimal.Decimal):
+            return str(val)
+        if val_type not in str_types:
+            try:
+                return to_json_default(val)
+            except TypeError:
+                str_types.add(val_type)
         return str(val)
 
-    payload = orjson.dumps(
+    payload = python_to_json(
         data_rows,
-        default=default_orjson_serializer,
-        # option=(orjson.OPT_NAIVE_UTC),
+        default=data_frame_to_json_default,
     )
 
     deduped_html_deps = (
@@ -298,7 +310,7 @@ def serialize_frame(into_data: IntoDataFrame) -> FrameJson:
 
     return {
         "columns": data.columns,
-        "data": orjson.Fragment(payload),
+        "data": JsonFragment(payload),
         "typeHints": type_hints,
         "htmlDeps": deduped_html_deps,
     }

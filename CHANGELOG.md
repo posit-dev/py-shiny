@@ -5,11 +5,47 @@ All notable changes to Shiny for Python will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [UNRELEASED]
+
+### New features
+
+* Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
 ### Improvements
 
 * `ui.output_text()`, `ui.output_code()`, `ui.output_plot()`, `ui.output_image()`, and `ui.output_data_frame()` now accept HTML attributes as keyword arguments (e.g. `class_="my-class"`) and apply them to the output container, like `ui.output_ui()` and `ui.output_table()` already did. In Express, the same attributes can be given to `@render.text`, `@render.code`, `@render.plot`, `@render.image`, and `@render.data_frame` with `@output_args()` (#525).
+
+## [1.11.0] - 2026-12-18
+
+### New features
+
+* New `shiny.types.JsonFragment` wraps JSON you've already encoded, with any library, so Shiny sends it to the browser as it is, without decoding and encoding it again. Pass it to `session.send_custom_message()` or `session.send_input_message()`, or return it from a `session.set_message_handler()` handler, as the whole value or nested inside one (#2678):
+
+  ```python
+  from shiny.types import JsonFragment
+
+  await session.send_custom_message("my-handler", JsonFragment(df.to_json(orient="records")))
+  ```
+  
+   A `JsonFragment` has `to_str()` and `to_bytes()` to get its JSON text, and `to_python()` to decode it into Python objects. `JsonFragment.from_python()` encodes a value once, the way Shiny encodes messages, with any `JsonFragment` inside it embedded as it is.
+
+### Improvements
+
+* Shiny now uses `meteorjson`, an API-compatible, actively maintained fork of `orjson`, for JSON encoding, in place of `orjson` (#2678). An `orjson.Fragment` passed to Shiny still works, but Shiny no longer installs `orjson`, so if your app imports it, add `orjson` to your app's requirements. In Shinylive, Shiny continues to use Pyodide's bundled `orjson`.
+
+### Breaking changes
+
+* `render.DataGrid.to_payload()` and `render.DataTable.to_payload()` now return `"data"` as a `shiny.types.JsonFragment` instead of an `orjson.Fragment`. `orjson.loads(orjson.dumps(payload["data"]))` now raises a `TypeError`; read the rows with `payload["data"].to_python()` instead (#2678).
+
+### Bug fixes
+
+* The test-mode snapshot now holds values the way Shiny sends them to the browser. Before, numpy numbers, pandas `Timestamp` and `NaT` values, and read-only mappings appeared as their `str()` text, so a value like `df["x"].sum()` was exported as `"3"` instead of `3`. Values Shiny can't send, such as a `set`, still appear as their `str()` text (#2678).
+
+* `@render.data_frame` now shows a pandas date-time cell the same as polars does, as ISO 8601 text such as `2026-01-02T09:30:00` instead of `2026-01-02 09:30:00`, and a missing pandas value (`NaT` or `NA`) as an empty cell instead of the text `NaT` or `<NA>` (#2691).
+
+* `@render.data_frame` now sends numpy numbers and booleans in a pandas `object` column as numbers and booleans, as Shiny sends them in any message, instead of as text (e.g. `5` instead of `"5"`), so they sort and filter as numbers (#2691).
+
+* Shiny now sends pandas' `NA` to the browser as `null`, as it does `NaT`, instead of raising an error that the value can't be sent (#2691).
 
 ## [1.10.1] - 2026-12-11
 

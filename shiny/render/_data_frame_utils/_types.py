@@ -14,7 +14,6 @@ from typing import (
 )
 
 import narwhals.stable.v1 as nw
-import orjson
 from htmltools import TagNode
 from narwhals.stable.v1.dtypes import DType as DType
 from narwhals.stable.v1.typing import DataFrameT as DataFrameT
@@ -23,7 +22,7 @@ from narwhals.stable.v1.typing import IntoDataFrameT as IntoDataFrameT
 from narwhals.stable.v1.typing import IntoExpr as IntoExpr
 
 from ..._typing_extensions import Annotated, NotRequired, Required, TypedDict
-from ...types import Jsonifiable, JsonifiableDict, ListOrTuple
+from ...types import JsonFragment, Jsonifiable, JsonifiableDict, ListOrTuple
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -162,7 +161,7 @@ class FrameJson(TypedDict):
     # index: Required[list[Any]]  # pandas index values
     # The rows (each of len(columns)), already JSON-encoded. The session embeds them in
     # the outgoing message as they are, so they are never decoded on the server.
-    data: Required[orjson.Fragment]
+    data: Required[JsonFragment]
     typeHints: Required[
         list[FrameDtype]
     ]  # each entry is a hint for the type of the column

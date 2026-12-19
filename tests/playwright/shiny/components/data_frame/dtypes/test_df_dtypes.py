@@ -45,8 +45,8 @@ def test_dataframe_methods(page: Page, local_app: ShinyAppProc) -> None:
     df_html.expect_cell("2000-01-02", row=0, col=4)
     df_html.expect_cell("2000-01-02", row=1, col=4)
 
-    df_html.expect_cell("2000-01-02 00:00:00", row=0, col=5)
-    df_html.expect_cell("2000-01-02 00:00:00", row=1, col=5)
+    df_html.expect_cell("2000-01-02T00:00:00", row=0, col=5)
+    df_html.expect_cell("2000-01-02T00:00:00", row=1, col=5)
 
     df_html.expect_cell("7 days 00:00:00", row=0, col=6)
     df_html.expect_cell("7 days 00:00:00", row=1, col=6)

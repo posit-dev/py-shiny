@@ -10,7 +10,6 @@ from typing import Any, Union, cast
 import htmltools
 import narwhals.stable.v1 as nw
 import numpy as np
-import orjson
 import pandas as pd
 import polars as pl
 import polars.testing as pl_testing
@@ -35,6 +34,7 @@ from shiny.render._data_frame_utils._tbl_data import (
 from shiny.render._data_frame_utils._types import CellPatch, FrameJson, IntoDataFrame
 from shiny.session import Session, session_context
 from shiny.session._session import RenderedDeps
+from shiny.types import JsonFragment
 from shiny.ui import HTML, TagChild, TagList, h1, span
 
 
@@ -58,7 +58,7 @@ test_session = cast(Session, _MockSession())
 
 def decode_rows(frame_json: FrameJson) -> object:
     """The rows of a `serialize_frame()` result, as the browser parses them."""
-    return orjson.loads(orjson.dumps(frame_json["data"]))
+    return frame_json["data"].to_python()
 
 
 class C:
@@ -348,7 +348,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "a",
                 "a",
                 True,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -367,7 +367,7 @@ def test_serialize_frame(df_f: IntoDataFrame):
                 "b",
                 "a",
                 False,
-                "2000-01-02T00:00:00" if is_polars_backed else "2000-01-02 00:00:00",
+                "2000-01-02T00:00:00",
                 "7 days, 0:00:00" if is_polars_backed else "7 days 00:00:00",
                 {
                     "isShinyHtml": True,
@@ -405,8 +405,8 @@ def test_serialize_frame_rows_stay_encoded():
     with session_context(test_session):
         res = serialize_frame(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
 
-    assert isinstance(res["data"], orjson.Fragment)
-    assert orjson.dumps(res["data"]) == b'[[1,"x"],[2,"y"]]'
+    assert isinstance(res["data"], JsonFragment)
+    assert res["data"].to_bytes() == b'[[1,"x"],[2,"y"]]'
 
 
 @pytest.mark.parametrize("cls", [DataGrid, DataTable])
@@ -416,8 +416,8 @@ def test_to_payload_rows_are_encoded_json(
     with session_context(test_session):
         payload = cls(pd.DataFrame({"a": [1, 2]})).to_payload()
 
-    assert isinstance(payload["data"], orjson.Fragment)
-    assert orjson.loads(orjson.dumps(payload["data"])) == [[1], [2]]
+    assert isinstance(payload["data"], JsonFragment)
+    assert payload["data"].to_python() == [[1], [2]]
 
 
 def test_serialize_frame_numeric_column_names():
@@ -442,7 +442,8 @@ def test_serialize_frame_numeric_column_names():
         pa.table({"d": pa.array([Decimal("1.50"), Decimal("2.25")])}),
     ],
 )
-def test_serialize_frame_non_json_values_are_str(into_data: IntoDataFrame):
+def test_serialize_frame_decimals_are_text(into_data: IntoDataFrame):
+    # Unlike a `Decimal` sent elsewhere, a cell keeps its exact digits
     with session_context(test_session):
         res = serialize_frame(into_data)
 
@@ -450,7 +451,7 @@ def test_serialize_frame_non_json_values_are_str(into_data: IntoDataFrame):
 
 
 def test_serialize_frame_pandas_nullable_dtypes_are_json_scalars():
-    # `itertuples()` yields numpy scalars for these dtypes, which orjson can't encode,
+    # `itertuples()` yields numpy scalars for these dtypes, which meteorjson can't encode,
     # so they used to be sent as strings ("1", "True")
     df = pd.DataFrame(
         {
@@ -468,7 +469,7 @@ def test_serialize_frame_pandas_nullable_dtypes_are_json_scalars():
         "numeric",
         "boolean",
     ]
-    assert decode_rows(res) == [[1, 1.5, True], ["<NA>", "<NA>", "<NA>"]]
+    assert decode_rows(res) == [[1, 1.5, True], [None, None, None]]
 
 
 def test_serialize_frame_ui_after_non_ui_value_of_another_type():
@@ -483,7 +484,7 @@ def test_serialize_frame_ui_after_non_ui_value_of_another_type():
 
     assert decode_rows(res) == [
         ["1"],
-        ["<NA>"],
+        [None],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<b>x</b>"}}],
         ["2"],
         [{"isShinyHtml": True, "obj": {"deps": [], "html": "<i>y</i>"}}],
@@ -764,3 +765,53 @@ def test_dtype_coverage():
         errs.append(f"Missing: {dtype_name}")
 
     assert not errs, "Missing narwhals dtype implementations:\n" + "\n".join(errs)
+
+
+def test_serialize_frame_dates_match_across_pandas_and_polars():
+    when = [datetime(2026, 1, 2, 9, 30), None]
+    pandas_rows = serialize_frame(pd.DataFrame({"when": when}))
+    polars_rows = serialize_frame(pl.DataFrame({"when": when}))
+
+    # A pandas `Timestamp` is ISO 8601 text, like a `datetime`, and `NaT` is `null`
+    # (an empty cell), not the text "NaT"
+    expected = '[["2026-01-02T09:30:00"],[null]]'
+    assert pandas_rows["data"].to_str() == expected
+    assert polars_rows["data"].to_str() == expected
+
+
+def test_serialize_frame_missing_values_match_across_pandas_and_polars():
+    pandas_rows = serialize_frame(
+        pd.DataFrame(
+            {
+                "i": pd.array([1, None], dtype="Int64"),
+                "s": pd.array(["a", None], dtype="string"),
+            }
+        )
+    )
+    polars_rows = serialize_frame(pl.DataFrame({"i": [1, None], "s": ["a", None]}))
+
+    # pandas' `NA` is `null` (an empty cell), not the text "<NA>"
+    expected = '[[1,"a"],[null,null]]'
+    assert pandas_rows["data"].to_str() == expected
+    assert polars_rows["data"].to_str() == expected
+
+
+def test_serialize_frame_object_column_numpy_scalars_are_numbers():
+    rows = serialize_frame(
+        pd.DataFrame(
+            {
+                "o": pd.Series(
+                    [np.int64(5), np.float64(1.5), np.bool_(True)], dtype=object
+                )
+            }
+        )
+    )
+
+    # Before, these were sent as their `str()` text: "5", "1.5", "True"
+    assert rows["data"].to_str() == "[[5],[1.5],[true]]"
+
+
+def test_serialize_frame_sends_unencodable_cells_as_text():
+    rows = serialize_frame(pd.DataFrame({"s": [{1}, {2}]}))
+
+    assert rows["data"].to_python() == [["{1}"], ["{2}"]]
