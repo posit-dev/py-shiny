@@ -4,6 +4,7 @@ import contextlib
 import random
 import re
 import textwrap
+from types import ModuleType
 from typing import Generator
 
 import pytest
@@ -13,6 +14,7 @@ from shiny import ui
 from shiny._deprecated import ShinyDeprecationWarning
 from shiny._namespaces import namespace_context
 from shiny._utils import private_seed
+from shiny.express import ui as express_ui
 from shiny.ui._navs import (
     NavbarOptions,
     nav_random_int,
@@ -365,3 +367,64 @@ def test_navbar_options_fn_caller_custom():
         )
     assert isinstance(result, NavbarOptions)
     assert result == navbar_options()
+
+
+@pytest.mark.parametrize("kind", ["tab", "pill", "underline"])
+@pytest.mark.parametrize("api", [ui, express_ui])
+def test_navset_card_attributes(
+    kind: str, api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    constructor = getattr(api, f"navset_card_{kind}")
+    options = dict(
+        id="my_tabs",
+        full_screen=True,
+        height="300px",
+        min_height="100px",
+        max_height="500px",
+        fill=False,
+        class_="my-card",
+        style="border: 1px solid red;",
+        data_test="ok",
+    )
+    if api is express_ui:
+        cards: list[TagChild] = []
+        monkeypatch.setattr("sys.displayhook", cards.append)
+        with constructor(**options):
+            pass
+        card = cards[0]
+    else:
+        card = constructor(**options)
+
+    html = TagList(card).render()["html"]
+    outer = html.split(">", 1)[0]
+    for attr in (
+        "html-fill-container",
+        "my-card",
+        "height:300px",
+        "min-height:100px",
+        "max-height:500px",
+        "border:1px solid red;",
+        'data-test="ok"',
+        'data-full-screen="false"',
+    ):
+        assert attr in outer.replace(": ", ":")
+    assert "html-fill-item" not in outer
+    assert "bslib-full-screen-enter" in html
+    assert html.count(' id="my_tabs"') == 1
+    assert re.search(r'<ul [^>]*id="my_tabs"', html)
+
+
+@pytest.mark.parametrize("kind", ["tab", "pill", "underline"])
+def test_navset_card_none_sizes(kind: str) -> None:
+    constructor = getattr(ui, f"navset_card_{kind}")
+    card = constructor(height=None, min_height=None, max_height=None)
+    outer = TagList(card).render()["html"].split(">", 1)[0]
+    assert "height:" not in outer
+
+
+@pytest.mark.parametrize("kind", ["tab", "pill", "underline"])
+def test_navset_card_attrs_do_not_collide_with_internal_args(kind: str) -> None:
+    constructor = getattr(ui, f"navset_card_{kind}")
+    card = constructor(ul_class="custom-ul")
+    outer = TagList(card).render()["html"].split(">", 1)[0]
+    assert 'ul-class="custom-ul"' in outer
