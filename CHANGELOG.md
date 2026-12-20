@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
+### Improvements
+
+* `ui.output_text()`, `ui.output_code()`, `ui.output_plot()`, `ui.output_image()`, and `ui.output_data_frame()` now accept HTML attributes as keyword arguments (e.g. `class_="my-class"`) and apply them to the output container, like `ui.output_ui()` and `ui.output_table()` already did. In Express, the same attributes can be given to `@render.text`, `@render.code`, `@render.plot`, `@render.image`, and `@render.data_frame` with `@output_args()` (#525).
+
 ## [1.11.0] - 2026-12-18
 
 ### New features

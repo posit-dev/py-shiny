@@ -92,12 +92,13 @@ class text(Renderer[str]):
         *,
         inline: bool | MISSING_TYPE = MISSING,
         container: Optional[TagFunction] | MISSING_TYPE = MISSING,
+        **kwargs: TagAttrValue,
     ) -> Tag:
-        kwargs: dict[str, Any] = {}
-        set_kwargs_value(kwargs, "inline", inline, self.inline)
-        set_kwargs_value(kwargs, "container", container)
+        ui_kwargs: dict[str, Any] = {**kwargs}
+        set_kwargs_value(ui_kwargs, "inline", inline, self.inline)
+        set_kwargs_value(ui_kwargs, "container", container)
 
-        return _ui.output_text(self.output_id, **kwargs)
+        return _ui.output_text(self.output_id, **ui_kwargs)
 
     def __init__(
         self,
@@ -154,10 +155,11 @@ class code(Renderer[str]):
         self,
         *,
         placeholder: bool | MISSING_TYPE = MISSING,
+        **kwargs: TagAttrValue,
     ) -> Tag:
-        kwargs: dict[str, bool] = {}
-        set_kwargs_value(kwargs, "placeholder", placeholder, self.placeholder)
-        return _ui.output_code(self.output_id, **kwargs)
+        ui_kwargs: dict[str, Any] = {**kwargs}
+        set_kwargs_value(ui_kwargs, "placeholder", placeholder, self.placeholder)
+        return _ui.output_code(self.output_id, **ui_kwargs)
 
     def __init__(
         self,
@@ -249,18 +251,19 @@ class plot(Renderer[object]):
         hover: bool | HoverOpts | MISSING_TYPE = MISSING,
         brush: bool | BrushOpts | MISSING_TYPE = MISSING,
         fill: bool | MISSING_TYPE = MISSING,
+        **kwargs: TagAttrValue,
     ) -> Tag:
         # Only set the arg if it is available. (Prevents duplicating default values)
-        kwargs: dict[str, Any] = {}
-        set_kwargs_value(kwargs, "width", width, self.width)
-        set_kwargs_value(kwargs, "height", height, self.height)
-        set_kwargs_value(kwargs, "inline", inline)
-        set_kwargs_value(kwargs, "click", click)
-        set_kwargs_value(kwargs, "dblclick", dblclick)
-        set_kwargs_value(kwargs, "hover", hover)
-        set_kwargs_value(kwargs, "brush", brush)
-        set_kwargs_value(kwargs, "fill", fill)
-        return _ui.output_plot(self.output_id, **kwargs)
+        ui_kwargs: dict[str, Any] = {**kwargs}
+        set_kwargs_value(ui_kwargs, "width", width, self.width)
+        set_kwargs_value(ui_kwargs, "height", height, self.height)
+        set_kwargs_value(ui_kwargs, "inline", inline)
+        set_kwargs_value(ui_kwargs, "click", click)
+        set_kwargs_value(ui_kwargs, "dblclick", dblclick)
+        set_kwargs_value(ui_kwargs, "hover", hover)
+        set_kwargs_value(ui_kwargs, "brush", brush)
+        set_kwargs_value(ui_kwargs, "fill", fill)
+        return _ui.output_plot(self.output_id, **ui_kwargs)
         # TODO: Deal with output width/height separately from render width/height?
 
     def __init__(
@@ -432,18 +435,19 @@ class image(Renderer[ImgData]):
         hover: bool | HoverOpts | MISSING_TYPE = MISSING,
         brush: bool | BrushOpts | MISSING_TYPE = MISSING,
         fill: bool | MISSING_TYPE = MISSING,
+        **kwargs: TagAttrValue,
     ) -> Tag:
         # Only set the arg if it is available. (Prevents duplicating default values)
-        kwargs: dict[str, Any] = {}
-        set_kwargs_value(kwargs, "width", width)
-        set_kwargs_value(kwargs, "height", height)
-        set_kwargs_value(kwargs, "inline", inline)
-        set_kwargs_value(kwargs, "click", click)
-        set_kwargs_value(kwargs, "dblclick", dblclick)
-        set_kwargs_value(kwargs, "hover", hover)
-        set_kwargs_value(kwargs, "brush", brush)
-        set_kwargs_value(kwargs, "fill", fill)
-        return _ui.output_image(self.output_id, **kwargs)
+        ui_kwargs: dict[str, Any] = {**kwargs}
+        set_kwargs_value(ui_kwargs, "width", width)
+        set_kwargs_value(ui_kwargs, "height", height)
+        set_kwargs_value(ui_kwargs, "inline", inline)
+        set_kwargs_value(ui_kwargs, "click", click)
+        set_kwargs_value(ui_kwargs, "dblclick", dblclick)
+        set_kwargs_value(ui_kwargs, "hover", hover)
+        set_kwargs_value(ui_kwargs, "brush", brush)
+        set_kwargs_value(ui_kwargs, "fill", fill)
+        return _ui.output_image(self.output_id, **ui_kwargs)
         # TODO: Make width/height handling consistent with render_plot
 
     def __init__(

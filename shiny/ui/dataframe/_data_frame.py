@@ -2,7 +2,7 @@ from __future__ import annotations
 
 __all__ = ("output_data_frame",)
 
-from htmltools import Tag
+from htmltools import Tag, TagAttrValue
 
 from ..._docstring import add_example
 from ...module import resolve_id
@@ -11,7 +11,7 @@ from ..fill import as_fill_item, as_fillable_container
 
 
 @add_example(example_name="data_frame")
-def output_data_frame(id: str) -> Tag:
+def output_data_frame(id: str, **kwargs: TagAttrValue) -> Tag:
     """
     Create an output container for an interactive table or grid. Features fast
     virtualized scrolling, sorting, filtering, and row selection (single or multiple).
@@ -20,6 +20,8 @@ def output_data_frame(id: str) -> Tag:
     ----------
     id
         An output id.
+    **kwargs
+        Attributes to be applied to the output container.
 
     Returns
     -------
@@ -36,6 +38,7 @@ def output_data_frame(id: str) -> Tag:
                 "shiny-data-frame",
                 data_frame_deps(),
                 id=resolve_id(id),
+                **kwargs,
             ),
         )
     )
