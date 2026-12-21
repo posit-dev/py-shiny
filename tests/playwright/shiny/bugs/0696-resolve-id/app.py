@@ -119,6 +119,9 @@ def mod_x_ui(label: str) -> ui.TagChild:
                 ui.input_action_button("tooltip_btn", "Tooltip btn"),
                 "Tooltip content",
                 id="tooltip",
+                # Only update_tooltip() should change the state we assert.
+                # Moving the pointer to another input can dismiss a hover tooltip.
+                options={"trigger": "manual"},
             ),
         ),
         ui.tags.label("Manual inputs / outputs:"),
