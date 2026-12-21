@@ -1,5 +1,5 @@
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 from utils.deploy_utils import reruns, reruns_delay, skip_if_not_chrome
 
 from shiny.playwright import controller
@@ -53,7 +53,11 @@ def test_validate_row_selection_in_edit_mode(
     # Hit enter to edit the first visible non-html cell in that row.
     # Verify that cell is editing.
     data_frame.cell_locator(row=1, col=2).click()
+    first_editor = data_frame.cell_locator(row=1, col=0).locator("> textarea")
     page.keyboard.press("Enter")
+    # React focuses the editor after rendering the cell. Escape must reach
+    # the editor to cancel the edit and return focus to the row.
+    expect(first_editor).to_be_focused()
     data_frame._expect_row_focus_state(False, row=1)
     page.keyboard.press("Escape")
     data_frame._expect_row_focus_state(True, row=1)
@@ -70,6 +74,7 @@ def test_validate_row_selection_in_edit_mode(
         row=1,
         col=0,
     )  # Stage column begins to be edited.
+    expect(first_editor).to_be_focused()
 
     # Click outside the table/Press Escape to exit row focus.
     # Tab to the column name, hit enter. Verify the table becomes sorted.
