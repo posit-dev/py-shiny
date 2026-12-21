@@ -2,7 +2,7 @@ import re
 from typing import Any, Callable, Dict
 
 from conftest import create_example_fixture
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from shiny.playwright import controller
 from shiny.run import ShinyAppProc
@@ -11,9 +11,18 @@ app = create_example_fixture("brand")
 
 
 def test_brand_yml_kitchensink(page: Page, app: ShinyAppProc) -> None:
-    # Remote font loads can keep WebKit/Firefox CI waiting for the full load event.
-    # The assertions below only need the DOM and computed CSS.
-    page.goto(app.url, wait_until="domcontentloaded")
+    # Remote stylesheets can block scripts before DOMContentLoaded. The test
+    # checks the font families in the local CSS, so it needs no web fonts.
+    font_stylesheets = re.compile(r"^https://fonts\.(googleapis\.com|bunny\.net)/")
+
+    def empty_stylesheet(route: Route) -> None:
+        route.fulfill(content_type="text/css", body="")
+
+    page.route(font_stylesheets, handler=empty_stylesheet)
+    try:
+        page.goto(app.url, wait_until="domcontentloaded")
+    finally:
+        page.unroute(font_stylesheets, handler=empty_stylesheet)
 
     expected_styles = {
         "value_box_primary": {
