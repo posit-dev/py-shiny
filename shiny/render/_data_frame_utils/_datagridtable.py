@@ -206,7 +206,7 @@ class DataTable(AbstractTabularData, Generic[IntoDataFrameT]):
         eager [`narwhals`](https://narwhals-dev.github.io/narwhals/) compatible `DataFrame`
         object.
     width
-        A _maximum_ amount of vertical space for the data table to occupy, in CSS units
+        A _maximum_ amount of horizontal space for the data table to occupy, in CSS units
         (e.g. `"400px"`) or as a number, which will be interpreted as pixels. The
         default is `fit-content`, which sets the table's width according to its
         contents. Set this to `100%` to use the maximum available horizontal space.
