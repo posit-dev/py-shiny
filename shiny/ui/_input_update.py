@@ -968,8 +968,7 @@ def update_slider(
         Only used if the slider values are :class:`~datetime.date` or
         :class:`~datetime.datetime` objects. A time format string, to be passed to the
         Javascript strftime library. See https://github.com/samsonjs/strftime for more
-        details. For Dates, the default is "%F" (like "2015-07-01"), and for Datetimes,
-        the default is "%F %T" (like "2015-07-01 15:32:10").
+        details. If ``None`` (the default), the slider keeps its current format.
     timezone
         Only used if the values are :class:`~datetime.datetime` objects. A string
         specifying the time zone offset for the displayed times, in the format "+HHMM"
@@ -995,8 +994,6 @@ def update_slider(
     present_val = next((x for x in [val, min, max] if x is not None), None)
 
     data_type = None if present_val is None else _slider_type(present_val)
-    if time_format is None and data_type and data_type[0:4] == "date":
-        time_format = "%F" if data_type == "date" else "%F %T"
 
     min_num = None if min is None else _as_numeric(min)
     max_num = None if max is None else _as_numeric(max)
@@ -1015,7 +1012,7 @@ def update_slider(
         "max": max_num,
         "step": step_num,
         "data-type": data_type,
-        "time_format": time_format,
+        "time-format": time_format,
         "timezone": timezone,
     }
     session.send_input_message(id, drop_none(msg))

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
+### Bug fixes
+
+* `ui.update_slider(time_format=)` now changes how the slider labels its values. Before, the new format never reached the browser and the slider kept its old one (#XXXX).
+
 ## [1.11.0] - 2026-12-18
 
 ### New features

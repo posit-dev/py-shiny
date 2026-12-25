@@ -42,6 +42,7 @@ def slider_with_reset_server(
     min: Optional[datetime.datetime] = None,
     max: Optional[datetime.datetime] = None,
     value: Any = None,
+    time_format: Optional[str] = None,
 ):
     @render.code
     def txt():
@@ -53,7 +54,9 @@ def slider_with_reset_server(
     @reactive.effect
     @reactive.event(input.reset)
     def reset_time():
-        ui.update_slider("times", min=min, max=max, value=value)
+        ui.update_slider(
+            "times", min=min, max=max, value=value, time_format=time_format
+        )
 
 
 app_ui = ui.page_fluid(
@@ -65,6 +68,7 @@ app_ui = ui.page_fluid(
         slider_with_reset_ui("four", "Extend min", [start_time, end_time]),
         slider_with_reset_ui("five", "Extend max", [start_time, end_time]),
         slider_with_reset_ui("six", "Extend min and max", [start_time, end_time]),
+        slider_with_reset_ui("seven", "Change time format", start_time),
     ),
     class_="p-3",
 )
@@ -81,6 +85,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         min=start_time - datetime.timedelta(hours=1),
         max=end_time + datetime.timedelta(hours=1),
     )
+    slider_with_reset_server("seven", time_format="%H:%M")
 
 
 app = App(app_ui, server)

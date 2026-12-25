@@ -53,3 +53,4 @@ def test_slider_app(page: Page, local_app: ShinyAppProc) -> None:
     check_case("four", min=("00:00:00", "23:00:00"))
     check_case("five", max=("01:00:00", "02:00:00"))
     check_case("six", min=("00:00:00", "23:00:00"), max=("01:00:00", "02:00:00"))
+    check_case("seven", min=("00:00:00", "00:00"), max=("01:00:00", "01:00"))
