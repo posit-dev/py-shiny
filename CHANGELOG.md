@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes
 
-* `ui.update_slider(time_format=)` now changes how the slider labels its values. Before, the new format never reached the browser and the slider kept its old one (#XXXX).
+* `ui.update_slider(time_format=)` now changes how the slider labels its values. Before, the new format never reached the browser and the slider kept its old one (#2703).
 
 ## [1.11.0] - 2026-12-18
 
