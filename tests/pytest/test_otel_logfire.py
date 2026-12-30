@@ -28,7 +28,7 @@ run in parallel with other OTel tests to avoid interference.
 
 import pytest
 
-from shiny.otel._core import is_otel_tracing_enabled
+from shiny.otel._core import get_logger_provider, is_otel_tracing_enabled
 
 from .otel_helpers import reset_otel_tracing_state
 
@@ -43,7 +43,6 @@ def _check_provider_not_already_set():
     skip the test to avoid "Overriding of current provider is not allowed" errors.
     """
     from opentelemetry import trace
-    from opentelemetry._logs import get_logger_provider
 
     tracer_provider = trace.get_tracer_provider()
     logger_provider = get_logger_provider()
