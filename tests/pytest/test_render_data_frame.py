@@ -1,4 +1,5 @@
 from typing import Any, Callable, cast
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -99,6 +100,16 @@ def test_as_selection_modes():
     for sm in ("col", "cols", "cell", "region"):
         with pytest.raises(RuntimeError, match="based cell selections"):
             SelectionModes(selection_mode_set={sm})
+
+
+def test_data_frame_internal_values_skip_stack_inspection():
+    with patch.object(reactive.Value, "_try_infer_name") as infer:
+
+        @render.data_frame
+        def table():
+            return pd.DataFrame({"a": [1, 2]})
+
+        infer.assert_not_called()
 
 
 @pytest.mark.asyncio
