@@ -2,6 +2,7 @@
 
 import warnings
 from typing import Any, Callable, Tuple
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -37,6 +38,18 @@ class RecordingSession(OnEndedSessionCallbacks):
 
     async def _unhandled_error(self, e: Exception) -> None:
         self.unhandled_errors.append(e)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [debounce, throttle])
+async def test_rate_limit_skips_value_name_inference(limit: Callable[..., Any]):
+    async with OnEndedSessionCallbacks():
+        with patch.object(Value, "_try_infer_name") as infer:
+            result = limit(lambda: 42, 0.5)
+        await flush()
+        with isolate():
+            assert result() == 42
+        infer.assert_not_called()
 
 
 @pytest.mark.asyncio

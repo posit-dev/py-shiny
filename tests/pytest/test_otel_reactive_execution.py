@@ -817,6 +817,21 @@ class TestOutputSpans:
 class TestExtendedTaskSpans:
     """ExtendedTask execution span tests"""
 
+    def test_extended_task_skips_value_name_inference(self):
+        from shiny import reactive
+
+        with patch.object(reactive.Value, "_try_infer_name") as infer:
+
+            @reactive.extended_task
+            async def task() -> int:
+                return 42
+
+        infer.assert_not_called()
+        with reactive.isolate():
+            assert task.status() == "initial"
+            assert not task.value.is_set()
+            assert not task.error.is_set()
+
     @pytest.mark.asyncio
     async def test_extended_task_creates_span_when_enabled(self):
         """Test that ExtendedTask execution creates a span when collection level is REACTIVITY"""

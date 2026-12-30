@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
+### Improvements
+
+* Shiny skips call stack inspections when creating `reactive.debounce()`, `reactive.throttle()` and `reactive.extended_task()`, reducing setup time for apps that use them.
+
 ## [1.11.0] - 2026-12-18
 
 ### New features
