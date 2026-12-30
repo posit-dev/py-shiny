@@ -83,13 +83,13 @@ class ExtendedTask(Generic[P, R]):
         self._otel_level: OtelCollectLevel = resolve_func_otel_level(func)
 
         with otel.suppress():
-            self.status: Value[Status] = Value("initial")
+            self.status: Value[Status] = Value("initial", name="status")
             """
             Reactive value that tracks the current status of the task. The value will be one
             of "initial", "running", "success", "error", or "cancelled".
             """
 
-            self.value: Value[R] = Value()
+            self.value: Value[R] = Value(name="value")
             """
             Reactive value that tracks the result of the task, if the current status is
             "success". If the status is not "success", the value will be unset, and a silent
@@ -98,7 +98,7 @@ class ExtendedTask(Generic[P, R]):
             designed to behave correctly regardless of the current status.
             """
 
-            self.error: Value[BaseException] = Value()
+            self.error: Value[BaseException] = Value(name="error")
             """
             Reactive value that tracks the error raised by the task, if the current status
             is "error". If the status is not "error", the value will be unset, and a silent

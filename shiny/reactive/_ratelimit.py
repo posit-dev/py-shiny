@@ -178,9 +178,9 @@ def _debounce(
 
         with otel.suppress():
             # Bumped to invalidate the result's readers
-            trigger = Value(0)
+            trigger = Value(0, name="trigger")
             # When the timer fires; None if it isn't running
-            deadline: Value[Optional[float]] = Value(None)
+            deadline: Value[Optional[float]] = Value(None, name="deadline")
             first_run = True
 
             @effect(priority=priority, session=session)
@@ -362,11 +362,13 @@ def _throttle(
 
         with otel.suppress():
             # Bumped to invalidate the result's readers
-            trigger = Value(0)
+            trigger = Value(0, name="trigger")
             # When the readers were last invalidated; None if never
-            last_triggered_at: Value[Optional[float]] = Value(None)
+            last_triggered_at: Value[Optional[float]] = Value(
+                None, name="last_triggered_at"
+            )
             # Whether to invalidate the readers when the window ends
-            pending = Value(False)
+            pending = Value(False, name="pending")
 
         def secs_left() -> float:
             last = last_triggered_at()
