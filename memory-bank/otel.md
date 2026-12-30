@@ -190,6 +190,9 @@ no longer uses it.
    `data_frame._init_reactives` and `@otel.suppress` calcs in
    `shiny/render/_data_frame.py`, and `with otel.suppress()` in `poll()` and
    in `debounce()`/`throttle()` (`shiny/reactive/_ratelimit.py`).
+   Give internal `reactive.Value` objects explicit names when possible.
+   Suppression controls telemetry, but the constructor still inspects the
+   call stack to infer a missing name.
 7. If the public API changes, update the user guide docstring in
    `shiny/otel/__init__.py`, `docs/_quartodoc-core.yml` (`otel` section), and
    the bundled skill reference (below).

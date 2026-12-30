@@ -568,10 +568,10 @@ class data_frame(
     def _init_reactives(self) -> None:
         with otel.suppress():
 
-            # Init
-            self._value = reactive.Value(None)
-            self._cell_patch_map = reactive.Value({})
-            self._updated_data = reactive.Value()  # Create with no value
+            # Explicit names avoid walking the user's call stack for each table.
+            self._value = reactive.Value(None, name="_value")
+            self._cell_patch_map = reactive.Value({}, name="_cell_patch_map")
+            self._updated_data = reactive.Value(name="_updated_data")
 
             # Update the styles any time the cell patch map or new data updates
             def should_update_styles():
