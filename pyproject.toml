@@ -66,7 +66,7 @@ dependencies = [
     "websockets>=13.0",
     "htmltools>=0.7.0",
     "click>=8.1.4;platform_system!='Emscripten'",
-    "markdown-it-py>=1.1.0",
+    "markdown-it-py[linkify]>=1.1.0",
     "mdit-py-plugins>=0.3.0",
     "linkify-it-py>=1.0",
     "platformdirs>=2.1.0",
