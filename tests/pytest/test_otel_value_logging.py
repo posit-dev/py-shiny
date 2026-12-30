@@ -20,22 +20,37 @@ from typing import TYPE_CHECKING, Iterator, Tuple
 from unittest.mock import Mock, patch
 
 import pytest
-from opentelemetry._logs import set_logger_provider
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
 
-# Type checkers only see the new name; otherwise they merge both branches and
-# flag every use as the deprecated alias.
+# Type checkers use the private modules available before 1.46 and see only
+# the current exporter name so they don't flag uses of the deprecated alias.
 if TYPE_CHECKING:
-    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+    from opentelemetry._logs import set_logger_provider
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import (
+        InMemoryLogRecordExporter,
+        SimpleLogRecordProcessor,
+    )
 else:
     try:
-        from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
-    except ImportError:
-        # Renamed in opentelemetry-sdk 1.39.0; same API under the old name
-        from opentelemetry.sdk._logs.export import (
-            InMemoryLogExporter as InMemoryLogRecordExporter,
+        from opentelemetry.logs import set_logger_provider
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import (
+            InMemoryLogRecordExporter,
+            SimpleLogRecordProcessor,
         )
+    except ImportError:
+        # The logs API and SDK use private modules before 1.46.
+        from opentelemetry._logs import set_logger_provider
+        from opentelemetry.sdk._logs import LoggerProvider
+        from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+
+        try:
+            from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+        except ImportError:
+            # The SDK renamed this exporter in 1.39.
+            from opentelemetry.sdk._logs.export import (
+                InMemoryLogExporter as InMemoryLogRecordExporter,
+            )
 
 from shiny import reactive
 from shiny._namespaces import ResolvedId
