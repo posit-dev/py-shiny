@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Bug fixes
 
-* `ui.markdown()` no longer raises an `AttributeError` (`'LinkifyIt' object has no attribute 'pretest'`) in new installs. Shiny now requires `linkify-it-py` earlier than 3.0, because `markdown-it-py` does not support version 3.
+* `ui.markdown()` no longer raises an `AttributeError` (`'LinkifyIt' object has no attribute 'pretest'`) in new installs. Shiny now installs a version of `linkify-it-py` that `markdown-it-py` supports, which excludes 3.0 for now.
 
 ## [1.11.0] - 2026-12-18
 
