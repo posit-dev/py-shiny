@@ -5,8 +5,10 @@ from typing import Optional
 import pytest
 
 from shiny import reactive, render
-from shiny.render.renderer import Renderer, ValueFn
+from shiny._json import Fragment, json_to_python, python_to_json
+from shiny.render.renderer import Jsonifiable, Renderer, ValueFn
 from shiny.session import Session, get_current_session
+from shiny.types import JsonFragment
 
 
 class RendererWithSession(Renderer[str]):
@@ -63,6 +65,21 @@ async def test_renderer_works_with_args():
     assert val == "42 42"
     val = await txt4.render()
     assert val == "42 42 42 42"
+
+
+@pytest.mark.asyncio
+async def test_renderer_transform_returns_nested_fragments():
+    class render_fragments(Renderer[str]):
+        # No cast: fragments are `Jsonifiable`
+        async def transform(self, value: str) -> dict[str, Jsonifiable]:
+            return {"items": [JsonFragment(value), Fragment(b"[1, 2]")]}
+
+    @render_fragments
+    def out() -> str:
+        return '{"a": null}'
+
+    val = await out.render()
+    assert json_to_python(python_to_json(val)) == {"items": [{"a": None}, [1, 2]]}
 
 
 def test_renderer_rejects_function_with_params():

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from .._deprecated import warn_deprecated
+from .._json import decode_fragments, python_to_json
 from ..types import DEPRECATED, MISSING_TYPE, Jsonifiable
 
 __all__ = (
     "input_select",
     "input_selectize",
 )
-import copy
 from json import dumps
 from typing import Any, Mapping, Optional, Union, cast
 
@@ -273,7 +273,7 @@ def _input_select_impl(
             (
                 TagList(
                     tags.script(
-                        dumps(opts),
+                        _options_to_script_json(opts),
                         type="application/json",
                         data_for=resolved_id,
                         data_eval=dumps(extract_js_keys(opts)),
@@ -301,7 +301,8 @@ def _resolve_remove_button(remove_button: Optional[bool], multiple: bool) -> boo
 def _update_options(
     options: dict[str, Any], remove_button: bool, multiple: bool
 ) -> dict[str, Any]:
-    opts = copy.deepcopy(options)
+    # Shallow, since fragments can't be deep-copied. Don't mutate the nested values.
+    opts = options.copy()
     plugins = opts.get("plugins", [])
 
     if remove_button:
@@ -310,14 +311,21 @@ def _update_options(
         else:
             to_add = "clear_button"
 
+        plugins = cast("list[Any]", decode_fragments(plugins))
         if to_add not in plugins:
-            plugins.append(to_add)
+            plugins = [*plugins, to_add]
 
     if not plugins:
         return options
 
     opts["plugins"] = plugins
     return opts
+
+
+def _options_to_script_json(options: dict[str, Any]) -> str:
+    # `<` only occurs inside JSON strings, where `\u003c` is equivalent. Escaping it
+    # keeps a value containing `</script>` from closing the script tag.
+    return python_to_json(options).decode("utf-8").replace("<", "\\u003c")
 
 
 def _normalize_choices(x: SelectChoicesArg) -> _SelectChoices:
