@@ -82,6 +82,9 @@ Jsonifiable = Union[
     # mapping serializes.
     Sequence["Jsonifiable"],
     Mapping[str, "Jsonifiable"],
+    # JSON that is already encoded, which is embedded as it is
+    "JsonFragment",
+    Fragment,
 ]
 
 JsonifiableDict = Dict[str, Jsonifiable]

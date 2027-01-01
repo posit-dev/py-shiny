@@ -1,11 +1,16 @@
+import json
 import textwrap
+from html.parser import HTMLParser
 
 import pytest
 from htmltools import HTMLDocument, TagList, tags
 
 from shiny import ui
 from shiny._deprecated import ShinyDeprecationWarning
+from shiny._json import Fragment
+from shiny.types import JsonFragment, Jsonifiable
 from shiny.ui._input_select import _update_options
+from shiny.ui._utils import JSEval
 
 
 def test_panel_title():
@@ -179,6 +184,66 @@ def test__update_options():
     assert _update_options(d4, remove_button=True, multiple=True) == d4
     assert _update_options(d4, remove_button=True, multiple=False) == d4
     assert _update_options(d4, remove_button=False, multiple=False) == d4
+
+
+class _SelectizeConfigParser(HTMLParser):
+    """Collects the selectize configuration script, as a browser would read it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.attrs: dict[str, str | None] = {}
+        self.text = ""
+        self._in_config = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "script" and "data-eval" in dict(attrs):
+            self.attrs = dict(attrs)
+            self._in_config = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_config = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_config:
+            self.text += data
+
+
+@pytest.mark.parametrize(
+    "plugins",
+    [
+        ["drag_drop"],
+        JsonFragment('["drag_drop"]'),
+        ["drag_drop", JsonFragment('"remove_button"')],
+    ],
+)
+def test_input_selectize_options_fragments(plugins: list[Jsonifiable] | JsonFragment):
+    original_plugins = plugins.copy() if isinstance(plugins, list) else plugins
+    options: dict[str, Jsonifiable | JSEval] = {
+        "plugins": plugins,
+        "public": JsonFragment('{"html": "</script><b>"}'),
+        "nested": {"native": [Fragment(b"[1, 2]")]},
+        "text": "</script>\u00e9",
+        "render": {"option": ui.js_eval("(x) => x < 1")},
+    }
+
+    parser = _SelectizeConfigParser()
+    parser.feed(
+        str(ui.input_selectize("x", "X", ["a"], multiple=True, options=options))
+    )
+    parser.close()
+
+    assert json.loads(parser.text) == {
+        "plugins": ["drag_drop", "remove_button"],
+        "public": {"html": "</script><b>"},
+        "nested": {"native": [[1, 2]]},
+        "text": "</script>\u00e9",
+        "render": {"option": "(x) => x < 1"},
+    }
+    assert json.loads(parser.attrs["data-eval"] or "") == ["render.option"]
+    # The caller's options are unchanged
+    assert plugins == original_plugins
+    assert options["plugins"] is plugins
 
 
 def test_tooltip_options():
