@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Shiny can now send a `decimal.Decimal`, which database drivers often return, as a number, and a numpy array as a list. A `Decimal` NaN becomes `null`, as a `float` NaN does. `render.DataGrid` and `render.DataTable` still send `Decimal` cells as text, which keeps their exact digits (#2696).
 
+### Bug fixes
+
+* `input_date()` and `input_date_range()` now support dates in years below 1000. Previously, a selected date in such a year arrived at the server with the year not zero-padded (e.g. `900-02-09`), did not match the `%Y-%m-%d` parsing format, and was silently discarded; and a `datetime.date` value passed as `value`, `min` or `max` was rendered unpadded by `strftime("%Y")` on some platforms. Date strings are now parsed with a lenient year of 1-4 digits (a two-digit year such as `66` means the year 66, never 1966), and rendered dates are always zero-padded to a 4-digit year (#484).
+
 ## [1.11.0] - 2026-12-18
 
 ### New features

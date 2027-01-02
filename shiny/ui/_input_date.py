@@ -9,6 +9,7 @@ from htmltools import Tag, TagAttrs, TagAttrValue, TagChild, css, div, span, tag
 from .._docstring import add_example
 from .._namespaces import resolve_id
 from ..bookmark import restore_input
+from ..input_handler import _parse_iso_date_lenient
 from ._html_deps_external import datepicker_deps
 from ._utils import shiny_input_label
 
@@ -317,6 +318,9 @@ def _as_date_attr(x: Optional[date | str]) -> Optional[str]:
     if isinstance(x, str):
         if len(x) == 0:
             return x
-        x = date.fromisoformat(x)
-    # Ensure we return a date (not datetime) string
-    return x.strftime("%Y-%m-%d")
+        x = _parse_iso_date_lenient(x)
+    # Ensure we return a date (not datetime) string, with the year zero-padded
+    # to 4 digits: `strftime("%Y")` emits years below 1000 unpadded on some
+    # platforms, `datetime.isoformat()` would include a time component, and the
+    # client expects a 4-digit padded date string.
+    return f"{x.year:04d}-{x.month:02d}-{x.day:02d}"
