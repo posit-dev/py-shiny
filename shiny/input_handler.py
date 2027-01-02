@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, cast
@@ -143,9 +144,33 @@ def _safe_strptime_date(value: str | None) -> date | None:
     if value is None:
         return None
     try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
+        return _parse_iso_date_lenient(value)
     except ValueError:
         return None
+
+
+_LENIENT_ISO_DATE_RE = re.compile(r"([0-9]{1,4})-([0-9]{1,2})-([0-9]{1,2})")
+
+
+def _parse_iso_date_lenient(value: str) -> date:
+    """Parse an ISO-like ``yyyy-mm-dd`` date, tolerating unpadded year/month/day.
+
+    Unlike ``datetime.strptime(value, "%Y-%m-%d")``, this accepts years below
+    1000 written without zero-padding (e.g. ``900-02-09``), which the client
+    may send because JavaScript's ``Date.getUTCFullYear()`` is not zero-padded.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a valid date.
+    """
+    match = _LENIENT_ISO_DATE_RE.fullmatch(value)
+    if match is not None:
+        year, month, day = (int(part) for part in match.groups())
+        return date(year, month, day)
+    # Accept other ISO 8601 forms that `date.fromisoformat()` handles,
+    # e.g. the dash-less `yyyymmdd` basic format.
+    return date.fromisoformat(value)
 
 
 @input_handlers.add("shiny.datetime")
